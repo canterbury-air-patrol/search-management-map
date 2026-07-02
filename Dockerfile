@@ -24,6 +24,7 @@ COPY mission/ ./mission/
 COPY organization/ ./organization/
 COPY search/ ./search/
 COPY timeline/ ./timeline/
+COPY tokens/ ./tokens/
 
 # Stage 3: Build Python venv and collect static files
 FROM python:3.13-slim AS python-builder
