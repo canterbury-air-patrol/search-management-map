@@ -7,7 +7,6 @@ Also, the asset tracks are handled here too.
 
 
 import contextlib
-from functools import wraps
 from io import TextIOWrapper
 import csv
 from datetime import datetime
@@ -26,39 +25,12 @@ from smm.settings import TIME_ZONE
 from assets.models import Asset
 from organization.decorators import asset_is_recorder
 from mission.decorators import mission_is_member, mission_is_member_open, mission_asset_get
-from mission.models import AssetCommand, MissionOrganization
-from tokens.helpers import (
-    cross_mission_token_forbidden_response,
-    get_api_token,
-    token_auth_allowed,
-)
+from mission.models import AssetCommand
+from tokens.helpers import cross_mission_read, restrict_to_token_organization
 from .decorators import geotimelabel_from_type_id, geotimelabel_from_id, data_get_mission_id
 from .models import AssetPointTime, GeoTimeLabel, UserPointTime
 from .forms import UploadTyphoonData
 from .view_helpers import to_geojson, to_kml, point_label_make, user_polygon_make, user_line_make, geotimelabel_replace
-
-
-def _cross_mission_read(view):
-    """Opt in to token authentication only with the aggregate read check."""
-    @token_auth_allowed
-    @login_required
-    @wraps(view)
-    def wrapper(request, *args, **kwargs):
-        forbidden = cross_mission_token_forbidden_response(request)
-        if forbidden is not None:
-            return forbidden
-        return view(request, *args, **kwargs)
-
-    return wrapper
-
-
-def _restrict_to_token_organization(request, queryset):
-    """Narrow the owner's missions to active links for an organization-qualified token."""
-    token = get_api_token(request)
-    if token is None or token.organization_id is None:
-        return queryset
-    links = MissionOrganization.objects.filter(organization_id=token.organization_id, removed__isnull=True)
-    return queryset.filter(mission_id__in=links.values('mission_id'))
 
 
 @login_required
@@ -73,7 +45,7 @@ def assets_position_latest(request, mission_user):
     return to_geojson(AssetPointTime, positions)
 
 
-@_cross_mission_read
+@cross_mission_read
 def assets_position_latest_user(request, current_only):
     """
     Get the last position of each of the know assets from all missions
@@ -84,7 +56,7 @@ def assets_position_latest_user(request, current_only):
     positions = points.filter(
         mission__missionuser__user=request.user
     )
-    positions = _restrict_to_token_organization(request, positions)
+    positions = restrict_to_token_organization(request, positions)
     positions = positions.order_by('asset', '-created_at').distinct('asset')
     return to_geojson(AssetPointTime, positions)
 
@@ -158,7 +130,7 @@ def asset_position_history(request, asset_id, mission=None, user=None, current_o
         positions = positions.filter(mission=mission)
     elif user is not None:
         positions = positions.filter(mission__missionuser__user=user)
-        positions = _restrict_to_token_organization(request, positions)
+        positions = restrict_to_token_organization(request, positions)
         if current_only:
             positions = positions.filter(mission__closed__isnull=True)
     positions = positions.filter(asset=asset)
@@ -183,7 +155,7 @@ def asset_position_history_mission(request, mission_user, asset_id):
     return asset_position_history(request, asset_id, mission=mission_user.mission)
 
 
-@_cross_mission_read
+@cross_mission_read
 def asset_position_history_user(request, asset_id, current_only):
     """
     Get the full track from an asset.
@@ -205,7 +177,7 @@ def users_position_latest(request, mission_user):
     return to_geojson(UserPointTime, positions)
 
 
-@_cross_mission_read
+@cross_mission_read
 def users_position_latest_user(request, current_only):
     """
     Get the last position of each of the known users from all missions
@@ -216,7 +188,7 @@ def users_position_latest_user(request, current_only):
     positions = points.filter(
         mission__missionuser__user=request.user
     )
-    positions = _restrict_to_token_organization(request, positions)
+    positions = restrict_to_token_organization(request, positions)
     positions = positions.order_by('user', '-created_at').distinct('user')
     return to_geojson(UserPointTime, positions)
 
@@ -286,7 +258,7 @@ def user_position_history(request, user, mission=None, requesting_user=None, cur
         positions = positions.filter(mission=mission)
     elif requesting_user is not None:
         positions = positions.filter(mission__missionuser__user=requesting_user)
-        positions = _restrict_to_token_organization(request, positions)
+        positions = restrict_to_token_organization(request, positions)
         if current_only:
             positions = positions.filter(mission__closed__isnull=True)
     positions = positions.filter(user=user_object)
@@ -312,7 +284,7 @@ def user_position_history_mission(request, mission_user, user):
     return user_position_history(request, user, mission=mission_user.mission)
 
 
-@_cross_mission_read
+@cross_mission_read
 def user_position_history_user(request, user, current_only):
     """
     Get the full track for a user.
@@ -332,22 +304,22 @@ def data_all_specific_mission_type(request, mission_user, geo_type):
     return to_geojson(GeoTimeLabel, GeoTimeLabel.all_current_of_geo(mission_user.mission, geo_type=geo_type))
 
 
-@_cross_mission_read
+@cross_mission_read
 def data_all_all_missions_type(request, geo_type):
     """
     Get all current (geo_type)s from all missions this user is in
     """
     labels = GeoTimeLabel.all_current_of_geo_user(request.user, geo_type)
-    return to_geojson(GeoTimeLabel, _restrict_to_token_organization(request, labels))
+    return to_geojson(GeoTimeLabel, restrict_to_token_organization(request, labels))
 
 
-@_cross_mission_read
+@cross_mission_read
 def data_all_current_missions_type(request, geo_type):
     """
     Get all current (geo_type)s from all missions this user is in
     """
     labels = GeoTimeLabel.all_current_of_geo_user(request.user, geo_type, current_only=True)
-    return to_geojson(GeoTimeLabel, _restrict_to_token_organization(request, labels))
+    return to_geojson(GeoTimeLabel, restrict_to_token_organization(request, labels))
 
 
 @login_required
