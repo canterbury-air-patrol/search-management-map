@@ -2,7 +2,12 @@
 Helpers for enforcing API token permissions and resource scope.
 """
 
+from functools import wraps
+
+from django.contrib.auth.decorators import login_required
 from django.http import HttpResponseForbidden
+
+from mission.models import MissionOrganization
 
 from .models import (
     SCOPE_ALL_ASSETS,
@@ -105,7 +110,6 @@ def _mission_belongs_to_organization(mission, organization_id):
     """
     if mission is None or organization_id is None:
         return False
-    from mission.models import MissionOrganization  # pylint: disable=import-outside-toplevel
     return MissionOrganization.objects.filter(
         mission=mission,
         organization_id=organization_id,
@@ -210,6 +214,29 @@ def cross_mission_token_forbidden_response(request):
         return HttpResponseForbidden()
 
     return None
+
+
+def cross_mission_read(view):
+    """Opt in to token authentication only with the aggregate read check."""
+    @token_auth_allowed
+    @login_required
+    @wraps(view)
+    def wrapper(request, *args, **kwargs):
+        forbidden = cross_mission_token_forbidden_response(request)
+        if forbidden is not None:
+            return forbidden
+        return view(request, *args, **kwargs)
+
+    return wrapper
+
+
+def restrict_to_token_organization(request, queryset):
+    """Narrow the owner's missions to active links for an organization-qualified token."""
+    token = get_api_token(request)
+    if token is None or token.organization_id is None:
+        return queryset
+    links = MissionOrganization.objects.filter(organization_id=token.organization_id, removed__isnull=True)
+    return queryset.filter(mission_id__in=links.values('mission_id'))
 
 
 def token_forbidden_response(

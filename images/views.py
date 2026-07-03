@@ -15,6 +15,7 @@ from mission.decorators import mission_is_member, mission_is_member_no_variable,
 from data.decorators import data_get_mission_id
 from data.view_helpers import to_geojson
 from timeline.helpers import timeline_record_image_priority_changed
+from tokens.helpers import cross_mission_read, restrict_to_token_organization
 
 from .decorators import image_from_id
 from .forms import UploadImageForm
@@ -53,14 +54,6 @@ def images_list_all(request, mission_user):
 
 
 @login_required
-def images_list_all_user(request, current_only):
-    """
-    Get all the current Images as geojson from all missions
-    """
-    return to_geojson(GeoImage, GeoImage.all_current_user(request.user, current_only=current_only))
-
-
-@login_required
 @mission_is_member
 def images_list_important(request, mission_user):
     """
@@ -69,20 +62,14 @@ def images_list_important(request, mission_user):
     return to_geojson(GeoImage, GeoImage.all_current(mission_user.mission).exclude(priority=False))
 
 
-@login_required
-def images_list_important_user(request, current_only):
-    """
-    Get the current priority Images as geojson from all missions
-    """
-    return to_geojson(GeoImage, GeoImage.all_current_user(request.user, current_only=current_only).exclude(priority=False))
-
-
-@login_required
-def images_list_important_current(request):
-    """
-    Get the current priority Images as geojson from current missions
-    """
-    return to_geojson(GeoImage, GeoImage.all_current_user(request.user, current_only=True).exclude(priority=False))
+@cross_mission_read
+def images_list_user(request, current_only, important_only=False):
+    """Return images from the user's missions within the token's organization scope."""
+    images = GeoImage.all_current_user(request.user, current_only=current_only)
+    images = restrict_to_token_organization(request, images)
+    if important_only:
+        images = images.filter(priority=True)
+    return to_geojson(GeoImage, images)
 
 
 @login_required
