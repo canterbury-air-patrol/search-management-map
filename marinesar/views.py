@@ -18,6 +18,7 @@ from data.decorators import data_get_mission_id
 from data.models import GeoTimeLabel
 from data.view_helpers import to_geojson
 from mission.decorators import mission_is_member, mission_open_required
+from tokens.helpers import cross_mission_read, restrict_to_token_organization
 
 from .decorators import total_drift_from_type_id
 from .models import MarineTotalDriftVector, MarineTotalDriftVectorCurrent, MarineTotalDriftVectorWind
@@ -161,12 +162,13 @@ def marine_vectors_all(request, mission_user):
     return to_geojson(MarineTotalDriftVector, MarineTotalDriftVector.all_current(mission_user.mission))
 
 
-@login_required
+@cross_mission_read
 def marine_vectors_all_user(request, current_only):
     """
     Get all the current Total Drift Vectors as geojson (for all missions)
     """
-    return to_geojson(MarineTotalDriftVector, MarineTotalDriftVector.all_current_user(request.user, current_only=current_only))
+    vectors = MarineTotalDriftVector.all_current_user(request.user, current_only=current_only)
+    return to_geojson(MarineTotalDriftVector, restrict_to_token_organization(request, vectors))
 
 
 @login_required
