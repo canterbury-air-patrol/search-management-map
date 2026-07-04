@@ -1,0 +1,13 @@
+"""
+URLs for API token management.
+"""
+
+from django.urls import re_path
+
+from . import views
+
+
+urlpatterns = [
+    re_path(r'^tokens/$', views.token_list, name='token_list'),
+    re_path(r'^tokens/(?P<token_id>\d+)/revoke/$', views.token_revoke, name='token_revoke'),
+]
