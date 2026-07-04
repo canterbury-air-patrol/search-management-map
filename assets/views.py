@@ -1,16 +1,88 @@
 """
 Views for assets
 """
-from django.http import HttpResponseNotAllowed, JsonResponse
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
+from django.http import Http404, HttpResponseForbidden, HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.utils.decorators import method_decorator
 from django.views import View
 
 from organization.decorators import asset_is_operator, asset_is_recorder
+from organization.models import Organization, OrganizationAsset
 from tokens.helpers import token_auth_allowed
-from .api_permissions import create_catalog_entry
+from .api_permissions import (
+    asset_catalog_forbidden_response,
+    catalog_data,
+    create_catalog_entry,
+    required_catalog_name,
+)
 from .models import AssetType, Asset, AssetStatusValue, AssetStatus
+
+
+def _asset_ids(data):
+    """Accept integer IDs and decimal form values, including the _id aliases."""
+    ids = {}
+    for field in ('organization', 'asset_type', 'owner'):
+        value = data.get(field)
+        if value in (None, ''):
+            value = data.get(f'{field}_id')
+        if value in (None, ''):
+            ids[field] = None
+            continue
+        if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 19:
+            value = int(value)
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 2 ** 63:
+            return None, f'Invalid {field} ID'
+        ids[field] = value
+    return ids, None
+
+
+def _asset_create_context(request, data):
+    """Resolve the requested records after validating form or JSON input."""
+    ids, error = _asset_ids(data)
+    if error is not None:
+        return None, JsonResponse({'error': error}, status=400)
+
+    organization = None
+    if ids['organization'] is not None:
+        organization = get_object_or_404(Organization, pk=ids['organization'], deleted__isnull=True)
+    forbidden = asset_catalog_forbidden_response(request, organization=organization)
+    if forbidden is not None:
+        return None, forbidden
+
+    name, error = required_catalog_name(data, Asset)
+    if error is not None:
+        return None, JsonResponse({'error': error}, status=400)
+    if ids['asset_type'] is None:
+        return None, JsonResponse({'error': 'asset_type is required'}, status=400)
+    asset_type = get_object_or_404(AssetType, pk=ids['asset_type'])
+    owner = request.user
+    if ids['owner'] is not None:
+        owner = get_object_or_404(get_user_model(), pk=ids['owner'])
+        if owner != request.user and not request.user.is_superuser:
+            return None, HttpResponseForbidden("Cannot create assets for another owner")
+
+    return {
+        'name': name,
+        'asset_type': asset_type,
+        'owner': owner,
+        'organization': organization,
+    }, None
+
+
+def _attach_asset_to_organization(asset, organization, user):
+    """
+    Attach a newly-created asset to an organization, if requested.
+    """
+    if organization is None:
+        return
+    OrganizationAsset.objects.create(
+        organization=organization,
+        asset=asset,
+        added_by=user,
+    )
 
 
 @token_auth_allowed
@@ -105,6 +177,29 @@ class AssetsView(View):
         if "application/json" in request.META.get('HTTP_ACCEPT', ''):
             return self.as_json(request)
         return render(request, 'assets/list.html', {})
+
+    @token_auth_allowed
+    @transaction.atomic
+    def post(self, request):
+        """
+        Create a new asset.
+        """
+        data, error = catalog_data(request)
+        if error is not None:
+            return JsonResponse({'error': error}, status=400)
+        try:
+            context, error = _asset_create_context(request, data)
+        except Http404:
+            return JsonResponse({'error': 'Organization, asset type or owner not found'}, status=404)
+        if error is not None:
+            return error
+        asset = Asset.objects.create(
+            name=context['name'],
+            asset_type=context['asset_type'],
+            owner=context['owner'],
+        )
+        _attach_asset_to_organization(asset, context['organization'], request.user)
+        return JsonResponse(asset.as_object(status=None), status=201)
 
 
 @method_decorator(login_required, name='dispatch')

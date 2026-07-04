@@ -6,23 +6,26 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from unittest.mock import patch
 
-from django.db import connections
-from django.test import Client, TestCase, TransactionTestCase
+from django.contrib.auth import get_user_model
+from django.db import connection, connections
+from django.test import Client, TestCase, TransactionTestCase, skipUnlessDBFeature
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from organization.models import Organization, OrganizationMember
+from organization.models import OrganizationAsset
 from smm.tests import SMMTestUsers
 
-from assets.models import AssetStatusValue, AssetType, AssetTypeCreation
+from assets.models import Asset, AssetStatusValue, AssetType, AssetTypeCreation
 from mission.models import Mission, MissionAssetStatusValue
 
 from .models import SCOPE_ALL_ASSETS, SCOPE_ALL_ORGANIZATIONS, SCOPE_GLOBAL, SCOPE_MISSION, SCOPE_ORGANIZATION
 from .test_helpers import create_api_token
 
 
-class TokenAdminCatalogAPITestCase(TestCase):
+class TokenAdminBase(TestCase):
     """
-    Tests for asset catalog creation APIs.
+    Shared setup for asset and catalog creation tests.
     """
     def setUp(self):
         self.smm = SMMTestUsers()
@@ -36,6 +39,10 @@ class TokenAdminCatalogAPITestCase(TestCase):
             user=self.smm.user1,
             added_by=self.smm.user1,
             role='A',
+        )
+        self.asset_type = AssetType.objects.create(
+            name='Boat',
+            description='Surface vessel',
         )
 
     def bearer(self, raw):
@@ -55,6 +62,10 @@ class TokenAdminCatalogAPITestCase(TestCase):
             **kwargs,
         )
         return raw
+
+
+class TokenAdminCatalogAPITestCase(TokenAdminBase):
+    """Tests for Catalog requests."""
 
     def test_write_token_creates_asset_type(self):
         """
@@ -157,6 +168,10 @@ class TokenAdminCatalogAPITestCase(TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertFalse(AssetType.objects.filter(name='Blocked').exists())
+
+
+class TokenAdminCatalogValidationAPITestCase(TokenAdminBase):
+    """Tests for CatalogValidation requests."""
 
     catalogs = (
         ('/assets/types/', AssetType),
@@ -295,6 +310,181 @@ class TokenAdminCatalogAPITestCase(TestCase):
         self.assertFalse(AssetTypeCreation.objects.exists())
         self.assertFalse(AssetType.objects.filter(name='Retry').exists())
         self.assertEqual(post(url, data, HTTP_IDEMPOTENCY_KEY='retry').status_code, 201)
+
+
+class TokenAdminAssetAPITestCase(TokenAdminBase):
+    """Tests for Asset requests."""
+
+    def test_json_asset_creation(self):
+        """JSON aliases resolve the same records as form fields."""
+        admin = get_user_model().objects.create_superuser('json-admin')
+        raw, _token = create_api_token(admin, can_write=True)
+        response = self.client.post('/assets/', {
+            'name': '  ' + 'A' * 100 + '  ',
+            'asset_type_id': self.asset_type.pk,
+            'organization': self.organization.pk,
+            'owner_id': self.smm.user1.pk,
+        }, content_type='application/json', **self.bearer(raw))
+        self.assertEqual(response.status_code, 201)
+        asset = Asset.objects.get(pk=response.json()['id'])
+        self.assertEqual(asset.name, 'A' * 100)
+        self.assertEqual(asset.owner, self.smm.user1)
+        self.assertEqual(asset.asset_type, self.asset_type)
+        self.assertTrue(OrganizationAsset.objects.filter(asset=asset, organization=self.organization).exists())
+
+    def test_organization_restricted_assets(self):
+        """A second admin membership must not broaden either token scope."""
+        other = Organization.objects.create(name='Other', creator=self.smm.user1)
+        OrganizationMember.objects.create(
+            organization=other, user=self.smm.user1, added_by=self.smm.user1, role='A',
+        )
+        for scope in (SCOPE_ORGANIZATION, SCOPE_ALL_ASSETS):
+            headers = self.bearer(self.write_token(scope_type=scope, organization=self.organization))
+            data = {'name': scope, 'asset_type': self.asset_type.pk}
+            with self.subTest(scope=scope):
+                self.assertEqual(self.client.post('/assets/', data, **headers).status_code, 403)
+                data['organization'] = other.pk
+                self.assertEqual(self.client.post('/assets/', data, **headers).status_code, 403)
+                self.assertFalse(Asset.objects.filter(name=scope).exists())
+                data['organization'] = self.organization.pk
+                self.assertEqual(self.client.post('/assets/', data, **headers).status_code, 201)
+
+    def test_non_admin_cannot_create_asset(self):
+        """A write token cannot substitute for admin membership."""
+        OrganizationMember.objects.filter(organization=self.organization).update(role='M')
+        response = self.client.post('/assets/', {
+            'name': 'Blocked', 'asset_type': self.asset_type.pk, 'organization': self.organization.pk,
+        }, **self.bearer(self.write_token()))
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Asset.objects.filter(name='Blocked').exists())
+
+    def test_invalid_asset_data(self):
+        """Reject invalid JSON, names and identifiers before writing."""
+        headers = self.bearer(self.write_token())
+        data = {'name': 'Invalid', 'asset_type': self.asset_type.pk}
+        invalid = ['{', [], {}, {'name': 'Missing type'}]
+        invalid.extend(dict(data, name=name) for name in (None, 1, '  ', 'A' * 101, 'a\x00b', '\ud800'))
+        for field in ('asset_type', 'organization', 'owner'):
+            for value in ('bad', False, 1.5, [], {}, 0, -1, 2 ** 64):
+                invalid.append({**data, field: value})
+        for payload in invalid:
+            with self.subTest(payload=payload):
+                response = self.client.post('/assets/', payload, content_type='application/json', **headers)
+                self.assertEqual(response.status_code, 400)
+        self.assertFalse(Asset.objects.exists())
+
+    def test_form_ids(self):
+        """Distinguish malformed form IDs from missing records."""
+        headers = self.bearer(self.write_token())
+        for field in ('asset_type', 'organization', 'owner'):
+            for value, status in (('bad', 400), ('2147483647', 404)):
+                with self.subTest(field=field, value=value):
+                    data = {'name': 'Invalid', 'asset_type': self.asset_type.pk, field: value}
+                    response = self.client.post('/assets/', data, **headers)
+                    self.assertEqual(response.status_code, status)
+                    self.assertIn('error', response.json())
+        self.assertFalse(Asset.objects.exists())
+
+    @skipUnlessDBFeature('has_select_for_update_of')
+    def test_asset_creation_locks_membership(self):
+        """A demotion must wait for the authorized asset write to commit."""
+        headers = self.bearer(self.write_token())
+        data = {'name': 'Boat', 'asset_type': self.asset_type.pk, 'organization': self.organization.pk}
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post('/assets/', data, **headers)
+        self.assertEqual(response.status_code, 201)
+        statements = [query['sql'] for query in queries]
+        lock = next(i for i, sql in enumerate(statements) if 'organization_organizationmember' in sql and 'FOR UPDATE' in sql)
+        insert = next(i for i, sql in enumerate(statements) if 'INSERT INTO "assets_asset"' in sql)
+        self.assertLess(lock, insert)
+
+    def test_asset_creation_rolls_back_on_link_failure(self):
+        """A failed organization link must leave no standalone asset behind."""
+        headers = self.bearer(self.write_token())
+        with patch('assets.views.OrganizationAsset.objects.create', side_effect=RuntimeError('link failed')):
+            with self.assertRaisesRegex(RuntimeError, 'link failed'):
+                self.client.post('/assets/', {
+                    'name': 'Rollback vessel',
+                    'asset_type': self.asset_type.pk,
+                    'organization': self.organization.pk,
+                }, **headers)
+        self.assertFalse(Asset.objects.filter(name='Rollback vessel').exists())
+
+    def test_write_token_creates_asset_for_current_owner(self):
+        """
+        A write-enabled token for an org admin can create and attach assets.
+        """
+        response = self.client.post('/assets/', data={
+            'name': 'Rescue Boat',
+            'asset_type': self.asset_type.pk,
+            'organization_id': self.organization.pk,
+        }, **self.bearer(self.write_token()))
+
+        self.assertEqual(response.status_code, 201)
+        asset = Asset.objects.get(pk=response.json()['id'])
+        self.assertEqual(asset.name, 'Rescue Boat')
+        self.assertEqual(asset.owner, self.smm.user1)
+        self.assertEqual(asset.asset_type, self.asset_type)
+        self.assertTrue(OrganizationAsset.objects.filter(
+            organization=self.organization,
+            asset=asset,
+            added_by=self.smm.user1,
+        ).exists())
+
+    def test_read_only_token_rejects_asset_create(self):
+        """
+        Asset creation requires token write permission.
+        """
+        raw, _token = create_api_token(
+            self.smm.user1,
+            scope_type=SCOPE_GLOBAL,
+            can_write=False,
+        )
+
+        response = self.client.post('/assets/', data={
+            'name': 'Blocked',
+            'asset_type': self.asset_type.pk,
+        }, **self.bearer(raw))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Asset.objects.filter(name='Blocked').exists())
+
+    def test_non_superuser_cannot_create_asset_for_another_owner(self):
+        """
+        Non-superusers cannot use asset creation to assign ownership elsewhere.
+        """
+        response = self.client.post('/assets/', data={
+            'name': 'Blocked',
+            'asset_type': self.asset_type.pk,
+            'owner': self.smm.user2.pk,
+        }, **self.bearer(self.write_token()))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Asset.objects.filter(name='Blocked').exists())
+
+    def test_superuser_write_token_creates_asset_for_another_owner(self):
+        """
+        Superuser-owned write tokens can replace admin asset creation for users.
+        """
+        superuser = get_user_model().objects.create_superuser(
+            'admin',
+            password='password',
+        )
+        raw, _token = create_api_token(
+            superuser,
+            scope_type=SCOPE_GLOBAL,
+            can_write=True,
+        )
+
+        response = self.client.post('/assets/', data={
+            'name': 'User Boat',
+            'asset_type': self.asset_type.pk,
+            'owner': self.smm.user2.pk,
+        }, **self.bearer(raw))
+
+        self.assertEqual(response.status_code, 201)
+        asset = Asset.objects.get(pk=response.json()['id'])
+        self.assertEqual(asset.owner, self.smm.user2)
 
 
 class ConcurrentAssetTypeRetryTests(TransactionTestCase):
