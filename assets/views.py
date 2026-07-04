@@ -1,21 +1,30 @@
 """
 Views for assets
 """
-from django.http import JsonResponse
+from django.http import HttpResponseNotAllowed, JsonResponse
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import get_object_or_404, render
 from django.utils.decorators import method_decorator
 from django.views import View
 
 from organization.decorators import asset_is_operator, asset_is_recorder
+from tokens.helpers import token_auth_allowed
+from .api_permissions import create_catalog_entry
 from .models import AssetType, Asset, AssetStatusValue, AssetStatus
 
 
+@token_auth_allowed
 @login_required
 def assets_status_value_list(request):
     """
-    List all of the asset status values
+    List or create asset status values.
     """
+    if request.method == 'POST':
+        return create_catalog_entry(request, AssetStatusValue)
+
+    if request.method != 'GET':
+        return HttpResponseNotAllowed(['GET', 'POST'])
+
     return JsonResponse({'values': [v.as_object() for v in AssetStatusValue.objects.all()]})
 
 
@@ -49,6 +58,7 @@ class AssetView(View):
         return render(request, 'assets/ui.html', {'assetId': asset.pk, 'assetName': asset.name})
 
 
+@method_decorator(token_auth_allowed, name="dispatch")
 @method_decorator(login_required, name="dispatch")
 class AssetsTypeView(View):
     """
@@ -68,6 +78,12 @@ class AssetsTypeView(View):
         if "application/json" in request.META.get('HTTP_ACCEPT', ''):
             return self.as_json()
         return render(request, 'assets/type_list.html', {})
+
+    def post(self, request):
+        """
+        Create a new asset type.
+        """
+        return create_catalog_entry(request, AssetType)
 
 
 @method_decorator(login_required, name="dispatch")

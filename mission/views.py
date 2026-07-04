@@ -18,6 +18,7 @@ from django.views import View
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_POST
 
+from assets.api_permissions import create_catalog_entry
 from assets.models import Asset, AssetStatus
 from mission.helpers import get_my_assets_not_in_mission, user_can_command_asset
 from organization.decorators import asset_is_operator, get_organization_from_id
@@ -28,6 +29,7 @@ from timeline.helpers import can_change_timeline_entry, timeline_record_create, 
     timeline_record_mission_organization_add, timeline_record_mission_organization_update, \
     timeline_record_mission_user_add, timeline_record_mission_user_update, \
     timeline_record_mission_asset_add, timeline_record_mission_asset_remove, timeline_record_mission_asset_status
+from tokens.helpers import token_auth_allowed
 
 from .models import Mission, MissionExternalReference, MissionUser, MissionAsset, MissionAssetType, MissionOrganization, MissionAssetStatus, MissionAssetStatusValue, AssetCommand
 from .forms import AssetCommandForm, MissionForm, MissionUserForm, MissionAssetForm, MissionOrganizationForm
@@ -777,6 +779,7 @@ class MissionAssetStatusView(View):
         return JsonResponse({'status': asset_status.as_object()})
 
 
+@method_decorator(token_auth_allowed, name="dispatch")
 @method_decorator(login_required, name="dispatch")
 class MissionAssetStatusValuesView(View):
     """
@@ -798,6 +801,12 @@ class MissionAssetStatusValuesView(View):
         if "application/json" in request.META.get('HTTP_ACCEPT', ''):
             return self.as_json(request)
         return render(request, "mission_asset_status_value.html")
+
+    def post(self, request):
+        """
+        Create a new mission asset status value.
+        """
+        return create_catalog_entry(request, MissionAssetStatusValue)
 
 
 @method_decorator(login_required, name="dispatch")
