@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from organization.models import Organization, OrganizationMember
 from organization.models import OrganizationAsset
+from smm.api_views import UserCreateForm
 from smm.tests import SMMTestUsers
 
 from assets.models import Asset, AssetCreation, AssetStatusValue, AssetType, AssetTypeCreation
@@ -21,6 +22,13 @@ from mission.models import Mission, MissionAssetStatusValue
 
 from .models import SCOPE_ALL_ASSETS, SCOPE_ALL_ORGANIZATIONS, SCOPE_GLOBAL, SCOPE_MISSION, SCOPE_ORGANIZATION
 from .test_helpers import create_api_token
+
+
+def bearer(raw):
+    """
+    Return Authorization header kwargs for the raw token.
+    """
+    return {'HTTP_AUTHORIZATION': f'Bearer {raw}'}
 
 
 class TokenAdminBase(TestCase):
@@ -45,12 +53,6 @@ class TokenAdminBase(TestCase):
             description='Surface vessel',
         )
 
-    def bearer(self, raw):
-        """
-        Return Authorization header kwargs for the raw token.
-        """
-        return {'HTTP_AUTHORIZATION': f'Bearer {raw}'}
-
     def write_token(self, **kwargs):
         """
         Return a raw write-enabled token for user1.
@@ -74,7 +76,7 @@ class TokenAdminCatalogAPITestCase(TokenAdminBase):
         response = self.client.post('/assets/types/', data={
             'name': 'Helicopter',
             'description': 'Rotary-wing aircraft',
-        }, **self.bearer(self.write_token()))
+        }, **bearer(self.write_token()))
 
         self.assertEqual(response.status_code, 201)
         asset_type = AssetType.objects.get(pk=response.json()['id'])
@@ -89,7 +91,7 @@ class TokenAdminCatalogAPITestCase(TokenAdminBase):
             'name': 'Maintenance',
             'description': 'Unavailable for tasking',
             'inop': 'true',
-        }, **self.bearer(self.write_token()))
+        }, **bearer(self.write_token()))
 
         self.assertEqual(response.status_code, 201)
         value = AssetStatusValue.objects.get(pk=response.json()['id'])
@@ -103,7 +105,7 @@ class TokenAdminCatalogAPITestCase(TokenAdminBase):
         response = self.client.post('/mission/asset/status/values/', data={
             'name': 'Searching',
             'description': 'Assigned to a search',
-        }, **self.bearer(self.write_token()))
+        }, **bearer(self.write_token()))
 
         self.assertEqual(response.status_code, 201)
         value = MissionAssetStatusValue.objects.get(pk=response.json()['id'])
@@ -122,7 +124,7 @@ class TokenAdminCatalogAPITestCase(TokenAdminBase):
 
         response = self.client.post('/assets/types/', data={
             'name': 'Blocked',
-        }, **self.bearer(raw))
+        }, **bearer(raw))
 
         self.assertEqual(response.status_code, 403)
         self.assertFalse(AssetType.objects.filter(name='Blocked').exists())
@@ -141,7 +143,7 @@ class TokenAdminCatalogAPITestCase(TokenAdminBase):
 
         response = self.client.post('/assets/status/values/', data={
             'name': 'Blocked',
-        }, **self.bearer(raw))
+        }, **bearer(raw))
 
         self.assertEqual(response.status_code, 403)
         self.assertFalse(AssetStatusValue.objects.filter(name='Blocked').exists())
@@ -182,7 +184,7 @@ class TokenAdminCatalogValidationAPITestCase(TokenAdminBase):
     def test_collection_scopes_create_from_json(self):
         """Unrestricted collection tokens can write all three shared catalogs."""
         for scope in (SCOPE_ALL_ASSETS, SCOPE_ALL_ORGANIZATIONS):
-            headers = self.bearer(self.write_token(scope_type=scope))
+            headers = bearer(self.write_token(scope_type=scope))
             for url, model in self.catalogs:
                 with self.subTest(scope=scope, url=url):
                     data = {'name': f'  {scope}  ', 'description': 'From JSON'}
@@ -202,7 +204,7 @@ class TokenAdminCatalogValidationAPITestCase(TokenAdminBase):
             raw = self.write_token(scope_type=scope, organization=self.organization)
             for url, model in self.catalogs:
                 with self.subTest(scope=scope, url=url):
-                    response = self.client.post(url, {'name': 'Restricted'}, **self.bearer(raw))
+                    response = self.client.post(url, {'name': 'Restricted'}, **bearer(raw))
                     self.assertEqual(response.status_code, 403)
                     self.assertFalse(model.objects.filter(name='Restricted').exists())
 
@@ -210,13 +212,13 @@ class TokenAdminCatalogValidationAPITestCase(TokenAdminBase):
         """Removing the admin membership takes effect for existing tokens."""
         raw = self.write_token()
         OrganizationMember.objects.filter(user=self.smm.user1).update(removed=timezone.now())
-        response = self.client.post('/assets/types/', {'name': 'Removed'}, **self.bearer(raw))
+        response = self.client.post('/assets/types/', {'name': 'Removed'}, **bearer(raw))
         self.assertEqual(response.status_code, 403)
         self.assertFalse(AssetType.objects.filter(name='Removed').exists())
 
     def test_duplicate_status_preserves_existing_record(self):
         """A retry cannot replace the original description or availability."""
-        headers = self.bearer(self.write_token())
+        headers = bearer(self.write_token())
         for url, model in self.catalogs[1:]:
             with self.subTest(url=url):
                 original = model.objects.create(name='Busy', description='Original')
@@ -229,7 +231,7 @@ class TokenAdminCatalogValidationAPITestCase(TokenAdminBase):
 
     def test_invalid_catalog_names(self):
         """Reject missing, blank, non-text and oversized names at each endpoint."""
-        headers = self.bearer(self.write_token())
+        headers = bearer(self.write_token())
         for url, model in self.catalogs:
             limit = model._meta.get_field('name').max_length
             count = model.objects.count()
@@ -241,7 +243,7 @@ class TokenAdminCatalogValidationAPITestCase(TokenAdminBase):
 
     def test_invalid_json_input(self):
         """Malformed bodies and invalid optional fields are client errors."""
-        headers = self.bearer(self.write_token())
+        headers = bearer(self.write_token())
         for body, message in (
                 ('{', 'Invalid JSON'),
                 ('[]', 'Expected a JSON object'),
@@ -255,7 +257,7 @@ class TokenAdminCatalogValidationAPITestCase(TokenAdminBase):
 
     def test_deleted_organization_cannot_authorize_creation_or_retry(self):
         """A retained membership in a deleted organization grants no access."""
-        headers = self.bearer(self.write_token())
+        headers = bearer(self.write_token())
         key = {'HTTP_IDEMPOTENCY_KEY': 'before-deletion'}
         url = '/assets/types/'
         data = {'name': 'Before deletion'}
@@ -271,7 +273,7 @@ class TokenAdminCatalogValidationAPITestCase(TokenAdminBase):
 
     def test_asset_type_retry_across_urls(self):
         """Validated fields and the owner identify retries across formats and URLs."""
-        headers = dict(self.bearer(self.write_token()), HTTP_IDEMPOTENCY_KEY='flight')
+        headers = dict(bearer(self.write_token()), HTTP_IDEMPOTENCY_KEY='flight')
         data = {'name': 'Helicopter', 'description': 'Rotary'}
         first = self.client.post('/assets/types/', data, **headers)
         self.assertEqual(first.status_code, 201)
@@ -324,7 +326,7 @@ class TokenAdminAssetAPITestCase(TokenAdminBase):
             'asset_type_id': self.asset_type.pk,
             'organization': self.organization.pk,
             'owner_id': self.smm.user1.pk,
-        }, content_type='application/json', **self.bearer(raw))
+        }, content_type='application/json', **bearer(raw))
         self.assertEqual(response.status_code, 201)
         asset = Asset.objects.get(pk=response.json()['id'])
         self.assertEqual(asset.name, 'A' * 100)
@@ -339,7 +341,7 @@ class TokenAdminAssetAPITestCase(TokenAdminBase):
             organization=other, user=self.smm.user1, added_by=self.smm.user1, role='A',
         )
         for scope in (SCOPE_ORGANIZATION, SCOPE_ALL_ASSETS):
-            headers = self.bearer(self.write_token(scope_type=scope, organization=self.organization))
+            headers = bearer(self.write_token(scope_type=scope, organization=self.organization))
             data = {'name': scope, 'asset_type': self.asset_type.pk}
             with self.subTest(scope=scope):
                 self.assertEqual(self.client.post('/assets/', data, **headers).status_code, 403)
@@ -354,13 +356,13 @@ class TokenAdminAssetAPITestCase(TokenAdminBase):
         OrganizationMember.objects.filter(organization=self.organization).update(role='M')
         response = self.client.post('/assets/', {
             'name': 'Blocked', 'asset_type': self.asset_type.pk, 'organization': self.organization.pk,
-        }, **self.bearer(self.write_token()))
+        }, **bearer(self.write_token()))
         self.assertEqual(response.status_code, 403)
         self.assertFalse(Asset.objects.filter(name='Blocked').exists())
 
     def test_invalid_asset_data(self):
         """Reject invalid JSON, names and identifiers before writing."""
-        headers = self.bearer(self.write_token())
+        headers = bearer(self.write_token())
         data = {'name': 'Invalid', 'asset_type': self.asset_type.pk}
         invalid = ['{', [], {}, {'name': 'Missing type'}]
         invalid.extend(dict(data, name=name) for name in (None, 1, '  ', 'A' * 101, 'a\x00b', '\ud800'))
@@ -375,7 +377,7 @@ class TokenAdminAssetAPITestCase(TokenAdminBase):
 
     def test_form_ids(self):
         """Distinguish malformed form IDs from missing records."""
-        headers = self.bearer(self.write_token())
+        headers = bearer(self.write_token())
         for field in ('asset_type', 'organization', 'owner'):
             for value, status in (('bad', 400), ('2147483647', 404)):
                 with self.subTest(field=field, value=value):
@@ -388,7 +390,7 @@ class TokenAdminAssetAPITestCase(TokenAdminBase):
     @skipUnlessDBFeature('has_select_for_update_of')
     def test_asset_creation_locks_membership(self):
         """A demotion must wait for the authorized asset write to commit."""
-        headers = self.bearer(self.write_token())
+        headers = bearer(self.write_token())
         data = {'name': 'Boat', 'asset_type': self.asset_type.pk, 'organization': self.organization.pk}
         with CaptureQueriesContext(connection) as queries:
             response = self.client.post('/assets/', data, **headers)
@@ -400,7 +402,7 @@ class TokenAdminAssetAPITestCase(TokenAdminBase):
 
     def test_asset_creation_rolls_back_on_link_failure(self):
         """A failed organization link must leave no standalone asset behind."""
-        headers = self.bearer(self.write_token())
+        headers = bearer(self.write_token())
         with patch('assets.views.OrganizationAsset.objects.create', side_effect=RuntimeError('link failed')):
             with self.assertRaisesRegex(RuntimeError, 'link failed'):
                 self.client.post('/assets/', {
@@ -418,7 +420,7 @@ class TokenAdminAssetAPITestCase(TokenAdminBase):
             'name': 'Rescue Boat',
             'asset_type': self.asset_type.pk,
             'organization_id': self.organization.pk,
-        }, **self.bearer(self.write_token()))
+        }, **bearer(self.write_token()))
 
         self.assertEqual(response.status_code, 201)
         asset = Asset.objects.get(pk=response.json()['id'])
@@ -444,7 +446,7 @@ class TokenAdminAssetAPITestCase(TokenAdminBase):
         response = self.client.post('/assets/', data={
             'name': 'Blocked',
             'asset_type': self.asset_type.pk,
-        }, **self.bearer(raw))
+        }, **bearer(raw))
 
         self.assertEqual(response.status_code, 403)
         self.assertFalse(Asset.objects.filter(name='Blocked').exists())
@@ -457,7 +459,7 @@ class TokenAdminAssetAPITestCase(TokenAdminBase):
             'name': 'Blocked',
             'asset_type': self.asset_type.pk,
             'owner': self.smm.user2.pk,
-        }, **self.bearer(self.write_token()))
+        }, **bearer(self.write_token()))
 
         self.assertEqual(response.status_code, 403)
         self.assertFalse(Asset.objects.filter(name='Blocked').exists())
@@ -480,7 +482,7 @@ class TokenAdminAssetAPITestCase(TokenAdminBase):
             'name': 'User Boat',
             'asset_type': self.asset_type.pk,
             'owner': self.smm.user2.pk,
-        }, **self.bearer(raw))
+        }, **bearer(raw))
 
         self.assertEqual(response.status_code, 201)
         asset = Asset.objects.get(pk=response.json()['id'])
@@ -494,7 +496,7 @@ class AssetRetryTests(TokenAdminBase):
         """The same operation has one asset and one link across form and JSON."""
         headers = {'HTTP_IDEMPOTENCY_KEY': 'same'}
         data = {'name': 'Boat', 'asset_type': self.asset_type.pk, 'organization': self.organization.pk}
-        first = self.client.post('/assets/', data, **self.bearer(self.write_token()), **headers)
+        first = self.client.post('/assets/', data, **bearer(self.write_token()), **headers)
         self.assertEqual(first.status_code, 201)
         post = self.smm.client1.post
         retry = post('/assets/', {
@@ -597,3 +599,226 @@ class ConcurrentAssetTypeRetryTests(TransactionTestCase):
         self.assertEqual(retry.json(), first.json())
         self.assertEqual(Asset.objects.get(name='Concurrent').pk, first.json()['id'])
         self.assertEqual(OrganizationAsset.objects.get(organization=organization).asset_id, first.json()['id'])
+
+
+class TokenAdminUserAPITestCase(TestCase):
+    """
+    Tests for user creation through the admin replacement API.
+    """
+    valid_password = 'strong-test-password-12345'
+
+    def setUp(self):
+        self.smm = SMMTestUsers()
+        self.client = Client()
+        self.superuser_password = 'password'
+        self.superuser = get_user_model().objects.create_superuser(
+            'root',
+            password=self.superuser_password,
+        )
+
+    def test_superuser_session_creates_user(self):
+        """
+        Superuser sessions can create regular users.
+        """
+        self.client.login(
+            username=self.superuser.username,
+            password=self.superuser_password,
+        )
+
+        response = self.client.post('/api/users/', data={
+            'username': 'new-user',
+            'password1': self.valid_password,
+            'password2': self.valid_password,
+        })
+
+        self.assertEqual(response.status_code, 201)
+        user = get_user_model().objects.get(pk=response.json()['id'])
+        self.assertEqual(user.username, 'new-user')
+        self.assertFalse(user.is_superuser)
+        self.assertTrue(user.check_password(self.valid_password))
+
+    def test_superuser_admin_token_creates_user(self):
+        """
+        Superuser-owned admin tokens can create regular users.
+        """
+        raw, _token = create_api_token(
+            self.superuser,
+            scope_type=SCOPE_GLOBAL,
+            can_write=True,
+            can_admin=True,
+        )
+
+        response = self.client.post('/api/users/', data={
+            'username': 'token-user',
+            'password': self.valid_password,
+        }, **bearer(raw))
+
+        self.assertEqual(response.status_code, 201)
+        user = get_user_model().objects.get(pk=response.json()['id'])
+        self.assertEqual(user.username, 'token-user')
+        self.assertFalse(user.is_staff)
+        self.assertFalse(user.is_superuser)
+        self.assertTrue(user.check_password(self.valid_password))
+
+    def test_non_admin_token_rejects_user_create(self):
+        """
+        Tokens without admin permission cannot create users.
+        """
+        raw, _token = create_api_token(
+            self.superuser,
+            scope_type=SCOPE_GLOBAL,
+            can_write=True,
+            can_admin=False,
+        )
+
+        response = self.client.post('/api/users/', data={
+            'username': 'blocked',
+            'password': self.valid_password,
+        }, **bearer(raw))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(get_user_model().objects.filter(username='blocked').exists())
+
+    def test_non_superuser_admin_token_rejects_user_create(self):
+        """
+        Admin-token flags do not let ordinary users create users.
+        """
+        raw, _token = create_api_token(
+            self.smm.user1,
+            scope_type=SCOPE_GLOBAL,
+            can_write=True,
+            can_admin=True,
+        )
+
+        response = self.client.post('/api/users/', data={
+            'username': 'blocked',
+            'password': self.valid_password,
+        }, **bearer(raw))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(get_user_model().objects.filter(username='blocked').exists())
+
+    def test_password_mismatch_rejects_user_create(self):
+        """
+        Admin-form password confirmation must match.
+        """
+        raw, _token = create_api_token(
+            self.superuser,
+            scope_type=SCOPE_GLOBAL,
+            can_write=True,
+            can_admin=True,
+        )
+
+        response = self.client.post('/api/users/', data={
+            'username': 'blocked',
+            'password1': self.valid_password,
+            'password2': 'different',
+        }, **bearer(raw))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(get_user_model().objects.filter(username='blocked').exists())
+
+    def test_json_profile_and_privileges(self):
+        """A bearer token can submit JSON but cannot assign privileges."""
+        raw, _ = create_api_token(self.superuser, can_write=True, can_admin=True)
+        response = Client(enforce_csrf_checks=True).post('/api/users/', {
+            'username': '  Ａlice  ', 'password': self.valid_password,
+            'email': 'alice@example.org', 'first_name': 'Alice', 'last_name': 'Smith',
+            'is_staff': True, 'is_superuser': True,
+        }, content_type='application/json', **bearer(raw))
+        self.assertEqual(response.status_code, 201)
+        user = get_user_model().objects.get(pk=response.json()['id'])
+        self.assertEqual(response.json()['username'], 'Alice')
+        self.assertEqual((user.email, user.first_name, user.last_name), ('alice@example.org', 'Alice', 'Smith'))
+        self.assertFalse(user.is_staff)
+        self.assertFalse(user.is_superuser)
+        self.assertTrue(user.check_password(self.valid_password))
+
+    def test_invalid_json_and_fields(self):
+        """Reject malformed bodies, invalid profiles, weak passwords and duplicate names."""
+        self.client.force_login(self.superuser)
+        users = get_user_model().objects
+        count = users.count()
+        valid = {'username': 'new-user', 'password': self.valid_password}
+        invalid = ['{', [], {}, dict(valid, password1=self.valid_password)]
+        for field, values in (
+                ('username', [' ', 'bad name', 'a' * 151, 'ﬃ' * 51, 'root', 'ｒｏｏｔ', 'ROOT', None, 123]),
+                ('email', ['invalid', '\ud800', []]),
+                ('first_name', ['a' * 151, 'a\x00b']),
+                ('last_name', ['b' * 151, False]),
+                ('password', ['secret', '1234567890', 'password', 1234567890, 'new-user'])):
+            invalid.extend({**valid, field: value} for value in values)
+        for data in invalid:
+            with self.subTest(data=data):
+                response = self.client.post('/api/users/', data, content_type='application/json')
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(users.count(), count)
+
+    def test_username_taken_after_validation(self):
+        """A competing insert after validation must leave the original account intact."""
+        self.client.force_login(self.superuser)
+        validate = UserCreateForm.is_valid
+        users = get_user_model().objects
+
+        def validate_then_insert(form):
+            valid = validate(form)
+            users.create_user('claimed', email='original@example.org')
+            return valid
+
+        with patch.object(UserCreateForm, 'is_valid', validate_then_insert):
+            response = self.client.post('/api/users/', {'username': 'claimed', 'password': self.valid_password})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(users.get(username='claimed').email, 'original@example.org')
+
+    def test_session_permissions_and_csrf(self):
+        """Only a superuser session with CSRF protection can create users."""
+        data = {'username': 'blocked', 'password': self.valid_password}
+        self.assertEqual(self.smm.client1.post('/api/users/', data).status_code, 403)
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.superuser)
+        self.assertEqual(client.post('/api/users/', data).status_code, 403)
+        self.assertFalse(get_user_model().objects.filter(username='blocked').exists())
+
+    def test_scoped_admin_token_rejected(self):
+        """A mission administrator token cannot create site-wide accounts."""
+        mission = Mission.objects.create(mission_name='Scoped', creator=self.superuser)
+        raw, _ = create_api_token(self.superuser, scope_type=SCOPE_MISSION, mission=mission,
+                                  can_write=True, can_admin=True)
+        response = self.client.post('/api/users/', {
+            'username': 'blocked', 'password': self.valid_password,
+        }, **bearer(raw))
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(get_user_model().objects.filter(username='blocked').exists())
+
+
+class ConcurrentUserCreationTests(TransactionTestCase):
+    """Exercise username conflicts across independent transactions."""
+
+    def test_concurrent_case_variants(self):
+        """Both requests pass form validation before either can insert a user."""
+        users = get_user_model().objects
+        admin = users.create_superuser('root')
+        clients = [Client(), Client()]
+        for client in clients:
+            client.force_login(admin)
+        barrier = Barrier(2, timeout=10)
+        validate = UserCreateForm.is_valid
+
+        def validate_together(form):
+            valid = validate(form)
+            barrier.wait()
+            return valid
+
+        def submit(client, username):
+            try:
+                return client.post('/api/users/', {
+                    'username': username, 'password': 'strong-test-password-12345',
+                }).status_code
+            finally:
+                connections.close_all()
+
+        with patch.object(UserCreateForm, 'is_valid', validate_together):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                statuses = sorted(pool.map(submit, clients, ['Alice', 'alice']))
+        self.assertEqual(statuses, [201, 400])
+        self.assertEqual(users.filter(username__iexact='alice').count(), 1)

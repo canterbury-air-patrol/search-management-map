@@ -16,9 +16,12 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path, re_path, include
 
+from . import api_views
+
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('accounts/', include('django.contrib.auth.urls')),
+    re_path(r'^api/users/$', api_views.user_create, name='api_user_create'),
     re_path(r'', include('assets.urls')),
     re_path(r'', include('search.urls')),
     re_path(r'', include('data.urls')),
