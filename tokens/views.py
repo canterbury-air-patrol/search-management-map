@@ -1,0 +1,274 @@
+"""
+Views for self-service API token management.
+"""
+
+from django.contrib.auth.decorators import login_required
+from django.db import connection, transaction
+from django.http import HttpResponseForbidden, HttpResponseNotAllowed, JsonResponse
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from django.views.decorators.http import require_POST
+
+from assets.models import Asset
+from mission.models import Mission
+from organization.models import Organization
+
+from .helpers import get_api_token
+from .models import (
+    APIToken,
+    SCOPE_ALLOWED_RESOURCES,
+    SCOPE_CHOICES,
+    SCOPE_REQUIRED_RESOURCES,
+)
+
+
+VALID_SCOPE_TYPES = {scope_type for scope_type, _label in SCOPE_CHOICES}
+RESOURCE_MODELS = {
+    'asset_id': Asset,
+    'mission_id': Mission,
+    'organization_id': Organization,
+}
+# The model's scope rules, keyed by the form field names used here. The
+# database constraints enforce the same rules.
+SCOPE_ALLOWED_RESOURCE_FIELDS = {
+    scope_type: frozenset(f'{field}_id' for field in fields)
+    for scope_type, fields in SCOPE_ALLOWED_RESOURCES.items()
+}
+SCOPE_REQUIRED_RESOURCE_FIELDS = {
+    scope_type: frozenset(f'{field}_id' for field in fields)
+    for scope_type, fields in SCOPE_REQUIRED_RESOURCES.items()
+}
+
+
+def _session_only_response(request):
+    """
+    Return 403 when token auth is being used to manage tokens.
+    """
+    if get_api_token(request) is not None:
+        return HttpResponseForbidden("Token management requires session authentication")
+    return None
+
+
+def _token_summary(token):
+    """
+    Return the API token metadata that can be shown after creation.
+    """
+    return {
+        'id': token.pk,
+        'prefix': token.prefix,
+        'name': token.name,
+        'scope_type': token.scope_type,
+        'organization_id': token.organization_id,
+        'mission_id': token.mission_id,
+        'asset_id': token.asset_id,
+        'can_read': token.can_read,
+        'can_write': token.can_write,
+        'can_admin': token.can_admin,
+        'created': token.created.isoformat(),
+        'expires': token.expires.isoformat() if token.expires else None,
+        'revoked': token.revoked,
+    }
+
+
+def _parse_permissions(post):
+    """Default only omitted flags and reject ambiguous permission values."""
+    permissions = {}
+    for field, default in (('can_read', 'true'), ('can_write', 'false'), ('can_admin', 'false')):
+        value = post.get(field, default).lower()
+        if value in ('1', 'true', 'yes', 'on'):
+            permissions[field] = True
+        elif value in ('0', 'false', 'no', 'off'):
+            permissions[field] = False
+        else:
+            return None, _bad_request(f'{field} must be a boolean')
+    if permissions['can_admin'] and not permissions['can_write']:
+        return None, _bad_request('can_admin requires can_write')
+    return permissions, None
+
+
+def _parse_id(value, model_class):
+    """Reject invalid and out-of-range primary keys before an ORM lookup."""
+    try:
+        pk = int(value)
+    except (TypeError, ValueError):
+        return None
+    minimum, maximum = connection.ops.integer_field_range(model_class._meta.pk.get_internal_type())
+    return pk if minimum <= pk <= maximum else None
+
+
+def _bad_request(message):
+    """
+    Return a JSON 400 response with a validation message.
+    """
+    return JsonResponse({'error': message}, status=400)
+
+
+def _parse_resource_id(post_data, field_name, model_class):
+    """
+    Return a validated foreign key id from token creation input.
+    """
+    value = post_data.get(field_name)
+    if value in (None, ''):
+        return None, None
+
+    resource_id = _parse_id(value, model_class)
+    if resource_id is None:
+        return None, _bad_request(f'{field_name} must be a valid id')
+
+    # Hold the resource through insertion so it cannot disappear after validation.
+    resources = model_class.objects.select_for_update().filter(pk=resource_id)
+    if model_class is Organization:
+        resources = resources.filter(deleted__isnull=True)
+    if not resources.exists():
+        return None, _bad_request(f'{field_name} does not exist')
+
+    return resource_id, None
+
+
+def _parse_expires(value):
+    """
+    Return a future expiry datetime from token creation input.
+    """
+    if not value:
+        return None, None
+
+    try:
+        expires = parse_datetime(value)
+    except ValueError:
+        expires = None
+    if expires is None:
+        return None, _bad_request('expires must be an ISO 8601 datetime')
+
+    if timezone.is_naive(expires):
+        expires = timezone.make_aware(expires, timezone.get_current_timezone())
+
+    if expires <= timezone.now():
+        return None, _bad_request('expires must be in the future')
+
+    return expires, None
+
+
+def _validate_scope_resources(scope_type, resource_ids):
+    """
+    Return a 400 response if scope/resource fields are inconsistent.
+    """
+    if not scope_type:
+        return _bad_request('scope_type is required')
+    if scope_type not in VALID_SCOPE_TYPES:
+        return _bad_request('scope_type is not valid')
+
+    allowed_fields = SCOPE_ALLOWED_RESOURCE_FIELDS[scope_type]
+    for field_name, resource_id in resource_ids.items():
+        if resource_id is not None and field_name not in allowed_fields:
+            return _bad_request(f'{field_name} is not valid for {scope_type} scope')
+
+    for field_name in SCOPE_REQUIRED_RESOURCE_FIELDS.get(scope_type, ()):
+        if resource_ids[field_name] is None:
+            return _bad_request(f'{field_name} is required for {scope_type} scope')
+
+    return None
+
+
+def _validated_token_data(request):
+    """
+    Return validated token creation fields or a 400 response.
+    """
+    name = request.POST.get('name', '').strip()
+    max_length = APIToken._meta.get_field('name').max_length
+    if not 1 <= len(name) <= max_length:
+        return None, _bad_request(f'name must be between 1 and {max_length} characters')
+
+    scope_type = request.POST.get('scope_type')
+    resource_ids = {}
+    for field_name, model_class in RESOURCE_MODELS.items():
+        resource_ids[field_name], error = _parse_resource_id(request.POST, field_name, model_class)
+        if error is not None:
+            return None, error
+
+    error = _validate_scope_resources(scope_type, resource_ids)
+    if error is not None:
+        return None, error
+
+    expires, error = _parse_expires(request.POST.get('expires'))
+    if error is not None:
+        return None, error
+
+    permissions, error = _parse_permissions(request.POST)
+    if error is not None:
+        return None, error
+
+    return {
+        'name': name,
+        'scope_type': scope_type,
+        'organization_id': resource_ids['organization_id'],
+        'mission_id': resource_ids['mission_id'],
+        'asset_id': resource_ids['asset_id'],
+        'expires': expires,
+        **permissions,
+    }, None
+
+
+@transaction.atomic
+def _create_token(request):
+    """
+    Create an API token for the current session user.
+
+    The caller must choose a scope_type: tokens never default to global.
+    """
+    token_data, error = _validated_token_data(request)
+    if error is not None:
+        return error
+
+    raw, prefix, key = APIToken.generate()
+    token = APIToken.objects.create(
+        key=key,
+        prefix=prefix,
+        owner=request.user,
+        **token_data,
+    )
+    data = _token_summary(token)
+    data['token'] = raw
+    return JsonResponse(data, status=201)
+
+
+@login_required
+def token_list(request):
+    """
+    List or create API tokens for the current session user.
+    """
+    forbidden = _session_only_response(request)
+    if forbidden is not None:
+        return forbidden
+
+    if request.method == 'GET':
+        tokens = APIToken.objects.filter(owner=request.user).order_by('-created')
+        return JsonResponse({'tokens': [_token_summary(token) for token in tokens]})
+
+    if request.method == 'POST':
+        return _create_token(request)
+
+    return HttpResponseNotAllowed(['GET', 'POST'])
+
+
+@require_POST
+@login_required
+def token_revoke(request, token_id):
+    """
+    Revoke one API token owned by the current session user.
+    """
+    forbidden = _session_only_response(request)
+    if forbidden is not None:
+        return forbidden
+
+    token_id = _parse_id(token_id, APIToken)
+    if token_id is None:
+        return HttpResponseForbidden()
+
+    try:
+        token = APIToken.objects.get(pk=token_id, owner=request.user)
+    except APIToken.DoesNotExist:
+        return HttpResponseForbidden()
+
+    token.revoked = True
+    token.save(update_fields=['revoked'])
+    return JsonResponse({'status': 'revoked'})
