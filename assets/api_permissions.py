@@ -8,9 +8,77 @@ from django.http import HttpResponseForbidden, JsonResponse
 
 from organization.models import OrganizationMember
 from tokens.helpers import get_api_token, token_allows_write
-from tokens.models import SCOPE_ALL_ASSETS, SCOPE_ALL_ORGANIZATIONS, SCOPE_GLOBAL
+from tokens.models import (
+    SCOPE_ALL_ASSETS,
+    SCOPE_ALL_ORGANIZATIONS,
+    SCOPE_GLOBAL,
+    SCOPE_ORGANIZATION,
+)
 
 from .models import AssetStatusValue, AssetType, AssetTypeCreation
+
+
+ASSET_ADMIN_WRITE_SCOPES = (
+    SCOPE_GLOBAL,
+    SCOPE_ALL_ORGANIZATIONS,
+    SCOPE_ORGANIZATION,
+    SCOPE_ALL_ASSETS,
+)
+
+
+def user_can_manage_asset_catalog(user, organization=None, *, lock=False):
+    """
+    Return whether the user can create asset catalog records.
+    """
+    if user.is_superuser:
+        return True
+
+    memberships = OrganizationMember.objects.filter(
+        user=user,
+        role='A',
+        removed__isnull=True,
+        organization__deleted__isnull=True,
+    )
+    if organization is not None:
+        memberships = memberships.filter(organization=organization)
+    if lock:
+        # Hold the authorizing membership through the asset and link inserts.
+        return memberships.select_for_update(of=('self',)).only('pk').first() is not None
+    return memberships.exists()
+
+
+def _token_allows_asset_catalog_write(request, organization=None):
+    """
+    Return whether the request token permits asset catalog writes.
+    """
+    token = get_api_token(request)
+    if token is None:
+        return True
+
+    if token.scope_type not in ASSET_ADMIN_WRITE_SCOPES:
+        return False
+
+    if token.scope_type == SCOPE_ORGANIZATION or token.organization_id is not None:
+        return organization is not None and token.organization_id == organization.pk
+
+    return True
+
+
+def asset_catalog_forbidden_response(request, organization=None):
+    """
+    Return 403 if a request cannot create asset catalog records.
+    """
+    token = get_api_token(request)
+    if token is not None and not token_allows_write(request):
+        return HttpResponseForbidden()
+
+    if not _token_allows_asset_catalog_write(request, organization=organization):
+        return HttpResponseForbidden()
+
+    if not user_can_manage_asset_catalog(request.user, organization=organization, lock=True):
+        return HttpResponseForbidden()
+
+    return None
 
 
 CATALOG_WRITE_SCOPES = (SCOPE_GLOBAL, SCOPE_ALL_ORGANIZATIONS, SCOPE_ALL_ASSETS)
@@ -24,15 +92,10 @@ def can_create_catalog_entry(request):
     if token is not None and (token.scope_type not in CATALOG_WRITE_SCOPES or token.organization_id is not None):
         return False
 
-    return request.user.is_superuser or OrganizationMember.objects.filter(
-        user=request.user,
-        role='A',
-        removed__isnull=True,
-        organization__deleted__isnull=True,
-    ).exists()
+    return user_can_manage_asset_catalog(request.user)
 
 
-def _catalog_data(request):
+def catalog_data(request):
     """Keep parser exceptions out of client-facing validation messages."""
     if request.content_type == 'application/json':
         try:
@@ -45,12 +108,8 @@ def _catalog_data(request):
     return request.POST, None
 
 
-def _catalog_fields(request, model):
-    """Validate form and JSON inputs before writing to the catalog."""
-    data, error = _catalog_data(request)
-    if error is not None:
-        return None, error
-
+def required_catalog_name(data, model):
+    """Validate the name against the destination model before writing."""
     name = data.get('name')
     if not isinstance(name, str) or not name.strip():
         return None, 'name is required'
@@ -58,6 +117,20 @@ def _catalog_fields(request, model):
     limit = model._meta.get_field('name').max_length
     if len(name) > limit or '\x00' in name:
         return None, f'name must be at most {limit} characters and contain no null bytes'
+    if any('\ud800' <= char <= '\udfff' for char in name):
+        return None, 'Invalid name'
+    return name, None
+
+
+def _catalog_fields(request, model):
+    """Validate form and JSON inputs before writing to the catalog."""
+    data, error = catalog_data(request)
+    if error is not None:
+        return None, error
+
+    name, error = required_catalog_name(data, model)
+    if error is not None:
+        return None, error
 
     description = data.get('description')
     if description is not None and (not isinstance(description, str) or '\x00' in description):
