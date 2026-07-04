@@ -8,6 +8,7 @@ from django.urls import re_path
 from . import views
 
 urlpatterns = [
+    re_path(r'^assets/types/$', views.AssetsTypeView.as_view(), name='asset_types_api_view'),
     re_path(r'^assets/assettypes/$', views.AssetsTypeView.as_view(), name='asset_types_view'),
     re_path(r'^assets/$', views.AssetsView.as_view(), name='assets_view'),
     re_path(r'^assets/(?P<asset_id>\d+)/$', views.AssetView.as_view(), name='asset_view'),
