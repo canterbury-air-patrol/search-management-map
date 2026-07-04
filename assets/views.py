@@ -11,10 +11,10 @@ from django.views import View
 
 from organization.decorators import asset_is_operator, asset_is_recorder
 from organization.models import Organization, OrganizationAsset
+from smm.api_helpers import request_data
 from tokens.helpers import token_auth_allowed
 from .api_permissions import (
     asset_catalog_forbidden_response,
-    catalog_data,
     create_catalog_entry,
     required_catalog_name,
     reserve_creation,
@@ -204,7 +204,7 @@ class AssetsView(View):
         """
         Create a new asset.
         """
-        data, error = catalog_data(request)
+        data, error = request_data(request)
         if error is not None:
             return JsonResponse({'error': error}, status=400)
         try:

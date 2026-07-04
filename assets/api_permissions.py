@@ -7,6 +7,7 @@ from django.db import transaction
 from django.http import HttpResponseForbidden, JsonResponse
 
 from organization.models import OrganizationMember
+from smm.api_helpers import request_data
 from tokens.helpers import get_api_token, token_allows_write
 from tokens.models import (
     SCOPE_ALL_ASSETS,
@@ -95,19 +96,6 @@ def can_create_catalog_entry(request):
     return user_can_manage_asset_catalog(request.user)
 
 
-def catalog_data(request):
-    """Keep parser exceptions out of client-facing validation messages."""
-    if request.content_type == 'application/json':
-        try:
-            data = json.loads(request.body)
-        except (ValueError, RecursionError):
-            return None, 'Invalid JSON'
-        if not isinstance(data, dict):
-            return None, 'Expected a JSON object'
-        return data, None
-    return request.POST, None
-
-
 def required_catalog_name(data, model):
     """Validate the name against the destination model before writing."""
     name = data.get('name')
@@ -124,7 +112,7 @@ def required_catalog_name(data, model):
 
 def _catalog_fields(request, model):
     """Validate form and JSON inputs before writing to the catalog."""
-    data, error = catalog_data(request)
+    data, error = request_data(request)
     if error is not None:
         return None, error
 
