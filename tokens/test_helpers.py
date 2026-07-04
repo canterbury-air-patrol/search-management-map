@@ -47,6 +47,7 @@ def create_api_token(owner, **kwargs):
 
 
 class TokenHelperTestCase(SimpleTestCase):
+    # pylint: disable=too-many-public-methods
     """
     Tests for API token permission and scope helpers.
     """
@@ -147,6 +148,23 @@ class TokenHelperTestCase(SimpleTestCase):
 
         self.assertFalse(check_token_scope(request, organization=self.resource(10)))
         self.assertFalse(check_token_scope(request, organization=self.resource(11)))
+
+    def test_all_missions_scope_passes_without_organization_limit(self):
+        """
+        All-missions tokens without an org limit pass mission scope checks.
+        """
+        request = self.request(self.token(SCOPE_ALL_MISSIONS))
+
+        self.assertTrue(check_token_scope(request, mission=self.resource(16)))
+        self.assertTrue(check_token_scope(request, mission=self.resource(17)))
+
+    def test_all_assets_scope_passes_asset_scope_checks(self):
+        """
+        All-assets tokens can pass asset scope checks.
+        """
+        request = self.request(self.token(SCOPE_ALL_ASSETS))
+
+        self.assertTrue(check_token_scope(request, asset=self.resource(18)))
 
     def test_token_forbidden_response_rejects_scope_mismatch(self):
         """

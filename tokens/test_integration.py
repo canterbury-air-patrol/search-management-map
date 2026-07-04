@@ -50,6 +50,26 @@ class TokenProtectedViewTestCase(TestCase):
 
         self.assertEqual(response.status_code, 200)
 
+    def test_invalid_token_returns_401_on_session_only_admin_view(self):
+        """
+        Middleware rejects invalid credentials before checking whether admin accepts tokens.
+        """
+        response = self.client.get('/admin/', **self.bearer('garbage'))
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_session_auth_still_reads_asset_list(self):
+        """
+        The asset API returns the session user's assets without an API token.
+        """
+        assets = AssetsHelpers(self.smm)
+        asset = assets.create_asset()
+
+        response = assets.get_my_asset_list(client=self.smm.client1)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item['id'] for item in response.json()['assets']], [asset.pk])
+
     def test_mission_scoped_token_rejects_other_mission(self):
         """
         A mission-scoped token cannot read another mission the owner belongs to.
