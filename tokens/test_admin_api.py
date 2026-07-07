@@ -698,6 +698,27 @@ class TokenAdminUserAPITestCase(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertFalse(get_user_model().objects.filter(username='blocked').exists())
 
+    def test_mission_scoped_admin_token_rejects_user_create(self):
+        """
+        Narrow admin tokens cannot pass resource-less user creation checks.
+        """
+        mission = Mission.objects.create(mission_name='scoped mission', creator=self.superuser)
+        raw, _token = create_api_token(
+            self.superuser,
+            scope_type=SCOPE_MISSION,
+            mission=mission,
+            can_write=True,
+            can_admin=True,
+        )
+
+        response = self.client.post('/api/users/', data={
+            'username': 'blocked',
+            'password': self.valid_password,
+        }, **bearer(raw))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(get_user_model().objects.filter(username='blocked').exists())
+
     def test_password_mismatch_rejects_user_create(self):
         """
         Admin-form password confirmation must match.
