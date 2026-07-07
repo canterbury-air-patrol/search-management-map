@@ -11,7 +11,7 @@ from mission.tests import MissionFunctions
 from smm.tests import SMMTestUsers
 from timeline.models import TimeLineEntry
 
-from .models import SCOPE_ALL_ASSETS, SCOPE_ALL_MISSIONS, SCOPE_MISSION
+from .models import SCOPE_ALL_ASSETS, SCOPE_ALL_MISSIONS, SCOPE_ASSET, SCOPE_MISSION
 from .test_helpers import create_api_token
 
 
@@ -114,6 +114,31 @@ class TokenProtectedViewTestCase(TestCase):
             f'/mission/{self.mission.mission_pk}/timeline/',
             data={
                 'message': 'token write should fail',
+                'timestamp': timezone.now().isoformat(),
+            },
+            **self.bearer(raw),
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(TimeLineEntry.objects.count(), timeline_count)
+
+    def test_asset_scoped_token_rejects_mission_write(self):
+        """
+        Asset-scoped tokens cannot pass mission-only write checks.
+        """
+        asset = AssetsHelpers(self.smm).create_asset(owner=self.smm.user1)
+        raw, _token = create_api_token(
+            self.smm.user1,
+            scope_type=SCOPE_ASSET,
+            asset=asset,
+            can_write=True,
+        )
+        timeline_count = TimeLineEntry.objects.count()
+
+        response = self.client.post(
+            f'/mission/{self.mission.mission_pk}/timeline/',
+            data={
+                'message': 'asset token should not write mission timeline',
                 'timestamp': timezone.now().isoformat(),
             },
             **self.bearer(raw),
