@@ -322,7 +322,9 @@ class OrganizationTestCase(TestCase):
         org.add_user(user=self.smm.user1.username, client=self.smm.client2)
         org_list = self.orgs.get_my_organizations(client=self.smm.client1)
         self.assertEqual(len(org_list), 2)
-        self.assertEqual(org_list[1]['role'], 'Member')
+        # The list has no defined order, so find the new organization by name
+        org2 = next(item for item in org_list if item['name'] == 'org2')
+        self.assertEqual(org2['role'], 'Member')
         # Check that user1 attempting to admin themself results in 403
         response = org.add_user(user=self.smm.user1, client=self.smm.client1, role='M')
         self.assertEqual(response.status_code, 403)
