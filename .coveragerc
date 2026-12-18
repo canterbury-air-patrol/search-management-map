@@ -1,0 +1,6 @@
+[run]
+source = .
+# The test runner uses worker processes when run with --parallel, and these
+# settings must be in this file to reach them.
+concurrency = multiprocessing
+parallel = true

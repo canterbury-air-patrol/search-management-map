@@ -7,3 +7,6 @@ pylint-django==2.8.0
 
 # coverage reporting
 coverage==7.18.0
+
+# Lets the parallel test runner report failures instead of crashing
+tblib==3.2.2
