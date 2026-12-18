@@ -16,6 +16,37 @@ from .models import (
 
 
 SAFE_METHODS = ('GET', 'HEAD', 'OPTIONS')
+TOKEN_AUTH_ALLOWED_ATTR = '_smm_token_auth_allowed'
+
+
+def token_auth_allowed(view_func):
+    """
+    Mark a view or method as intentionally accepting API token auth.
+    """
+    setattr(view_func, TOKEN_AUTH_ALLOWED_ATTR, True)
+    return view_func
+
+
+def is_token_auth_allowed(view_func, method=None):
+    """
+    Return whether a resolved view has opted in to API token auth.
+    """
+    if getattr(view_func, TOKEN_AUTH_ALLOWED_ATTR, False):
+        return True
+
+    view_class = getattr(view_func, 'view_class', None)
+    if view_class is None:
+        return False
+
+    if getattr(view_class.dispatch, TOKEN_AUTH_ALLOWED_ATTR, False):
+        return True
+
+    if method:
+        handler = getattr(view_class, method.lower(), None)
+        if getattr(handler, TOKEN_AUTH_ALLOWED_ATTR, False):
+            return True
+
+    return False
 
 
 def get_api_token(request):

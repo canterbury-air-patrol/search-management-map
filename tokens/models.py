@@ -143,7 +143,7 @@ class APIToken(models.Model):
                 'organization',
                 'mission',
                 'asset',
-            ).get(key=key, revoked=False)
+            ).get(key=key, revoked=False, owner__is_active=True)
         except cls.DoesNotExist:
             return None
 

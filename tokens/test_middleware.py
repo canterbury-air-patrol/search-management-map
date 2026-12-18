@@ -36,7 +36,7 @@ class TokenAuthMiddlewareTestCase(TestCase):
         Authorization bearer tokens set request.user and request.api_token.
         """
         raw, token = create_api_token(self.user, can_write=True)
-        request = self.factory.get('/test/', HTTP_AUTHORIZATION=f'Bearer {raw}')
+        request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
 
         request = self.call_middleware(request)
 
@@ -49,19 +49,7 @@ class TokenAuthMiddlewareTestCase(TestCase):
         X-API-Key tokens are accepted for clients without bearer support.
         """
         raw, token = create_api_token(self.user)
-        request = self.factory.get('/test/', HTTP_X_API_KEY=raw)
-
-        request = self.call_middleware(request)
-
-        self.assertEqual(request.user, self.user)
-        self.assertEqual(request.api_token, token)
-
-    def test_query_string_token_authenticates_request(self):
-        """
-        Query-string tokens support direct KML links for GIS clients.
-        """
-        raw, token = create_api_token(self.user)
-        request = self.factory.get('/test/', {'token': raw})
+        request = self.factory.get('/mission/1/details/', HTTP_X_API_KEY=raw)
 
         request = self.call_middleware(request)
 
@@ -79,7 +67,7 @@ class TokenAuthMiddlewareTestCase(TestCase):
             called = True
             return _request
 
-        request = self.factory.get('/test/', HTTP_AUTHORIZATION='Bearer invalid')
+        request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION='Bearer invalid')
 
         response = TokenAuthMiddleware(get_response)(request)
 
@@ -92,7 +80,7 @@ class TokenAuthMiddlewareTestCase(TestCase):
         """
         Requests without API credentials do not get an invalid-token sentinel.
         """
-        request = self.factory.get('/test/')
+        request = self.factory.get('/mission/1/details/')
 
         request = self.call_middleware(request)
 
@@ -104,7 +92,7 @@ class TokenAuthMiddlewareTestCase(TestCase):
         URL tokens are read from GET only, not from POST bodies.
         """
         raw, _token = create_api_token(self.user)
-        request = self.factory.post('/test/', {'token': raw})
+        request = self.factory.post('/mission/1/details/', {'token': raw})
 
         request = self.call_middleware(request)
 

@@ -1,48 +1,103 @@
 """
 Middleware for authenticating requests with API tokens.
+
+GIS clients can use short-lived, read-only mission tokens on KML URLs.
+Configure servers and proxies to redact the token parameter from logs.
 """
 
-from django.http import HttpResponse
+from datetime import timedelta
 
-from .models import APIToken
+from django.http import HttpResponse, HttpResponseForbidden
+from django.urls import Resolver404, resolve
+
+from .helpers import SAFE_METHODS, is_token_auth_allowed
+from .models import SCOPE_MISSION, APIToken
+
+
+MAX_QUERY_STRING_TOKEN_LIFETIME = timedelta(days=7)
+QUERY_STRING_TOKEN_URL_NAMES = frozenset((
+    'point_labels_all_kml',
+    'search_completed_kml',
+    'search_inprogress_kml',
+    'search_notstarted_kml',
+    'user_lines_all_kml',
+    'user_polygons_all_kml',
+))
 
 
 class TokenAuthMiddleware:  # pylint: disable=too-few-public-methods
     """
-    Resolve API tokens from request headers or URL query strings.
+    Authenticate API tokens only for views that check their permissions.
     """
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        raw_token = self._extract_token(request)
-        if raw_token:
-            token = APIToken.lookup(raw_token)
-            if token:
-                request.user = token.owner
-                request.api_token = token
-                if token.can_write or token.can_admin:
-                    request._dont_enforce_csrf_checks = True
-            else:
-                request.api_token = None
-                request._invalid_token = True
-                return HttpResponse(status=401)
-        else:
-            request.api_token = None
-        return self.get_response(request)
+        request.api_token = None
+        raw_token, from_query = self._extract_token(request)
+        if raw_token is None:
+            return self.get_response(request)
+
+        token = APIToken.lookup(raw_token)
+        if token is None:
+            request._invalid_token = True
+            return HttpResponse(status=401)
+
+        if not self._allowed(request, token, from_query):
+            return HttpResponseForbidden()
+
+        request.api_token = token
+        request.user = token.owner
+        if token.can_write:
+            request._dont_enforce_csrf_checks = True
+
+        response = self.get_response(request)
+        if from_query:
+            response['Cache-Control'] = 'no-store'
+            response['Referrer-Policy'] = 'no-referrer'
+        return response
+
+    @staticmethod
+    def _allowed(request, token, from_query):
+        """
+        Check the resolved view before granting token identity or CSRF exemption.
+        """
+        try:
+            match = resolve(request.path_info)
+        except Resolver404:
+            return False
+        if 'admin' in match.app_names or not is_token_auth_allowed(match.func, request.method):
+            return False
+        if request.method in SAFE_METHODS:
+            if not token.can_read:
+                return False
+        elif not token.can_write:
+            return False
+        return not from_query or TokenAuthMiddleware._query_token_allowed(token, match, request.method)
+
+    @staticmethod
+    def _query_token_allowed(token, match, method):
+        """
+        Limit URL credentials to short-lived read-only links for one mission.
+        """
+        if method not in ('GET', 'HEAD') or match.url_name not in QUERY_STRING_TOKEN_URL_NAMES:
+            return False
+        if token.scope_type != SCOPE_MISSION or str(token.mission_id) != str(match.kwargs.get('mission_id')):
+            return False
+        if token.can_write or token.can_admin or token.expires is None:
+            return False
+        return token.expires <= token.created + MAX_QUERY_STRING_TOKEN_LIFETIME
 
     @staticmethod
     def _extract_token(request):
+        """
+        Return the credential and whether it came from the URL.
+        Only None means absent. Empty credentials must still be rejected.
+        """
         auth = request.META.get('HTTP_AUTHORIZATION', '')
-        if auth.startswith('Bearer '):
-            return auth[7:]
-
-        api_key = request.META.get('HTTP_X_API_KEY', '')
-        if api_key:
-            return api_key
-
-        url_token = request.GET.get('token')
-        if url_token:
-            return url_token
-
-        return None
+        parts = auth.split(maxsplit=1)
+        if parts and parts[0].lower() == 'bearer':
+            return parts[1].strip() if len(parts) == 2 else '', False
+        if 'HTTP_X_API_KEY' in request.META:
+            return request.META['HTTP_X_API_KEY'], False
+        return request.GET.get('token'), True

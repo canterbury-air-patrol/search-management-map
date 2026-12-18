@@ -25,18 +25,11 @@ from smm.settings import TIME_ZONE
 from assets.models import Asset
 from organization.decorators import asset_is_recorder
 from mission.decorators import mission_is_member, mission_is_member_open, mission_asset_get
-from mission.models import Mission, AssetCommand
+from mission.models import AssetCommand
 from .decorators import geotimelabel_from_type_id, geotimelabel_from_id, data_get_mission_id
 from .models import AssetPointTime, GeoTimeLabel, UserPointTime
 from .forms import UploadTyphoonData
 from .view_helpers import to_geojson, to_kml, point_label_make, user_polygon_make, user_line_make, geotimelabel_replace
-
-
-def mission_get(mission_id):
-    """
-    Convert a mission id into an object
-    """
-    return get_object_or_404(Mission, pk=mission_id)
 
 
 @login_required
@@ -320,12 +313,13 @@ def data_all_current_missions_type(request, geo_type):
     return to_geojson(GeoTimeLabel, GeoTimeLabel.all_current_of_geo_user(request.user, geo_type, current_only=True))
 
 
-def point_labels_all_kml(request, mission_id):
+@login_required
+@mission_is_member
+def point_labels_all_kml(request, mission_user):
     """
     Get all the current POIs as kml
     """
-    mission = mission_get(mission_id)
-    return to_kml(GeoTimeLabel, GeoTimeLabel.all_current_of_geo(mission.mission, geo_type='poi'))
+    return to_kml(GeoTimeLabel, GeoTimeLabel.all_current_of_geo(mission_user.mission, geo_type='poi'))
 
 
 @require_POST
@@ -350,12 +344,13 @@ def point_label_replace(request, mission_user, usergeo):
     return geotimelabel_replace(request, 'POI', usergeo, mission_user.mission, point_label_make)
 
 
-def user_polygons_all_kml(request, mission_id):
+@login_required
+@mission_is_member
+def user_polygons_all_kml(request, mission_user):
     """
     Get all the current user polygons as kml
     """
-    mission = mission_get(mission_id)
-    return to_kml(GeoTimeLabel, GeoTimeLabel.all_current_of_geo(mission, geo_type='polygon'))
+    return to_kml(GeoTimeLabel, GeoTimeLabel.all_current_of_geo(mission_user.mission, geo_type='polygon'))
 
 
 @require_POST
@@ -380,12 +375,13 @@ def user_polygon_replace(request, mission_user, usergeo):
     return geotimelabel_replace(request, 'Polygon', usergeo, mission_user.mission, user_polygon_make)
 
 
-def user_lines_all_kml(request, mission_id):
+@login_required
+@mission_is_member
+def user_lines_all_kml(request, mission_user):
     """
     Get all the current user lines as kml
     """
-    mission = mission_get(mission_id)
-    return to_kml(GeoTimeLabel, GeoTimeLabel.all_current_of_geo(mission, geo_type='line'))
+    return to_kml(GeoTimeLabel, GeoTimeLabel.all_current_of_geo(mission_user.mission, geo_type='line'))
 
 
 @require_POST
