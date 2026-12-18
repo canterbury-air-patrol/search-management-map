@@ -89,3 +89,28 @@ class TokenProtectedViewTestCase(TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(TimeLineEntry.objects.count(), timeline_count)
+
+    def test_invalid_expired_and_revoked_tokens_return_401(self):
+        """
+        All token sources reject unusable credentials even with a valid session.
+        """
+        owner = self.smm.user1
+        expired, _ = create_api_token(owner, expires=timezone.now())
+        revoked, _ = create_api_token(owner, revoked=True)
+        path = f'/mission/{self.mission.mission_pk}/details/'
+        client = Client(HTTP_ACCEPT='application/json')
+
+        for logged_in in (False, True):
+            if logged_in:
+                client.force_login(owner)
+                self.assertEqual(client.get(path).status_code, 200)
+
+            for state, raw in (('invalid', 'invalid'), ('expired', expired), ('revoked', revoked)):
+                sources = {
+                    'bearer': self.bearer(raw),
+                    'api_key': {'HTTP_X_API_KEY': raw},
+                    'query': {'data': {'token': raw}},
+                }
+                for source, kwargs in sources.items():
+                    with self.subTest(logged_in=logged_in, state=state, source=source):
+                        self.assertEqual(client.get(path, **kwargs).status_code, 401)
