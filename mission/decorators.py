@@ -129,7 +129,7 @@ def mission_is_member_open(view_func):
     return wrapper_is_member_open
 
 
-def mission_open_required(view_method):
+def mission_open_required(view_method, *, admin=False):
     """
     Class-based-view handler decorator: reject the request with 403 if the
     (already-resolved) mission_user's mission is closed.
@@ -143,11 +143,19 @@ def mission_open_required(view_method):
         closed = mission_closed_response(mission_user.mission)
         if closed is not None:
             return closed
-        forbidden = token_forbidden_response(request, mission=mission_user.mission, write=True)
+        forbidden = token_forbidden_response(request, mission=mission_user.mission, write=True, admin=admin)
         if forbidden is not None:
             return forbidden
         return view_method(self, request, *args, mission_user=mission_user, **kwargs)
     return wrapper
+
+
+def mission_admin_required(view_method):
+    """
+    Require admin permission on the token as well as the open mission checks.
+    The view still checks the owner's mission role.
+    """
+    return mission_open_required(view_method, admin=True)
 
 
 def mission_is_admin(view_func):
