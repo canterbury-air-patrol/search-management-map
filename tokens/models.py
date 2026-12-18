@@ -79,6 +79,9 @@ class APIToken(models.Model):
     """
     Revocable API token stored as a SHA-256 digest.
 
+    Tokens contain 32 cryptographically random bytes. The digest provides
+    an indexed lookup key. User-chosen passwords need a slow password hasher.
+
     scope_type has no default: every token must state its scope. Database
     constraints keep the resource fields consistent with scope_type and
     require write permission for admin permission.

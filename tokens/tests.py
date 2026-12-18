@@ -74,14 +74,12 @@ class APITokenTestCase(TestCase):
 
     def test_lookup_rejects_token_without_marker(self):
         """
-        A secret without the token marker is refused, even if its digest matches.
+        Reject unmarked tokens before querying for a matching digest.
         """
-        raw, token = create_api_token(self.user)
+        raw, _, _ = APIToken.generate()
         unmarked = raw[len(TOKEN_MARKER):]
-        token.key = hashlib.sha256(unmarked.encode()).hexdigest()
-        token.save(update_fields=['key'])
-
-        self.assertIsNone(APIToken.lookup(unmarked))
+        with self.assertNumQueries(0):
+            self.assertIsNone(APIToken.lookup(unmarked))
 
     def test_lookup_rejects_revoked_token(self):
         """
