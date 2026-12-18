@@ -31,7 +31,7 @@ from timeline.helpers import can_change_timeline_entry, timeline_record_create, 
 
 from .models import Mission, MissionExternalReference, MissionUser, MissionAsset, MissionAssetType, MissionOrganization, MissionAssetStatus, MissionAssetStatusValue, AssetCommand
 from .forms import AssetCommandForm, MissionForm, MissionUserForm, MissionAssetForm, MissionOrganizationForm
-from .decorators import get_user_from_id, mission_can_add_organization, mission_can_add_user, mission_is_member, mission_is_admin, mission_open_required
+from .decorators import get_user_from_id, mission_admin_required, mission_can_add_organization, mission_can_add_user, mission_is_member, mission_is_admin, mission_open_required
 
 
 def _current_statuses_for_assets(mission_asset_ids):
@@ -471,7 +471,7 @@ class MissionOrganizationView(View):
         setattr(mission_organization, f'permissions_{permission_type}', value)
         timeline_record_mission_organization_update(mission_user.mission, mission_user.user, mission_organization.organization, permission_type, value)
 
-    @mission_open_required
+    @mission_admin_required
     def post(self, request, mission_user, organization):
         """
         Update the permissions of an organization
@@ -583,7 +583,7 @@ class MissionUserView(View):
         setattr(target_mission_user, f"permissions_{permission_type}", value)
         timeline_record_mission_user_update(mission_user.mission, mission_user.user, target_mission_user, permission_type, value)
 
-    @mission_open_required
+    @mission_admin_required
     def patch(self, request, mission_user, user):
         """
         Update the permissions of a user

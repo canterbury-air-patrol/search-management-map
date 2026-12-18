@@ -5,11 +5,13 @@ Integration tests for token-authenticated protected views.
 from django.test import Client, TestCase
 from django.utils import timezone
 
+from assets.tests import AssetsHelpers
+from organization.tests import OrganizationFunctions
 from mission.tests import MissionFunctions
 from smm.tests import SMMTestUsers
 from timeline.models import TimeLineEntry
 
-from .models import SCOPE_MISSION
+from .models import SCOPE_ALL_MISSIONS, SCOPE_MISSION
 from .test_helpers import create_api_token
 
 
@@ -114,3 +116,33 @@ class TokenProtectedViewTestCase(TestCase):
                 for source, kwargs in sources.items():
                     with self.subTest(logged_in=logged_in, state=state, source=source):
                         self.assertEqual(client.get(path, **kwargs).status_code, 401)
+
+    def test_organization_limited_missions(self):
+        """
+        The mission must belong to the organization specified by the token.
+        """
+        organization = OrganizationFunctions(self.smm).create_organization()
+        self.mission.add_organization(organization)
+        raw, _ = create_api_token(
+            self.smm.user1, scope_type=SCOPE_ALL_MISSIONS, organization_id=organization.org_id,
+        )
+        for mission, status in ((self.mission, 200), (self.other_mission, 403)):
+            with self.subTest(mission=mission.mission_pk):
+                response = self.client.get(
+                    f'/mission/{mission.mission_pk}/details/', HTTP_ACCEPT='application/json', **self.bearer(raw),
+                )
+                self.assertEqual(response.status_code, status)
+
+    def test_asset_management_requires_admin_token(self):
+        """
+        An organization admin must also grant the token admin permission.
+        """
+        organization = OrganizationFunctions(self.smm).create_organization()
+        asset = AssetsHelpers(self.smm).create_asset()
+        path = f'/organization/{organization.org_id}/assets/{asset.pk}/'
+        writer, _ = create_api_token(self.smm.user1, can_write=True)
+        admin, _ = create_api_token(self.smm.user1, can_write=True, can_admin=True)
+        for method in (self.client.post, self.client.delete):
+            with self.subTest(method=method.__name__):
+                self.assertEqual(method(path, **self.bearer(writer)).status_code, 403)
+                self.assertEqual(method(path, **self.bearer(admin)).status_code, 200)

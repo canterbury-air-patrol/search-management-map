@@ -17,6 +17,7 @@ from .helpers import (
 )
 from .models import (
     APIToken,
+    SCOPE_ALL_ASSETS,
     SCOPE_ALL_MISSIONS,
     SCOPE_ASSET,
     SCOPE_GLOBAL,
@@ -136,13 +137,13 @@ class TokenHelperTestCase(SimpleTestCase):
         self.assertTrue(check_token_scope(request, organization=self.resource(8)))
         self.assertFalse(check_token_scope(request, organization=self.resource(9)))
 
-    def test_all_missions_scope_can_be_limited_by_organization(self):
+    def test_all_missions_requires_mission(self):
         """
-        All-missions tokens can optionally be restricted to one organization.
+        An organization alone cannot satisfy a mission scope.
         """
         request = self.request(self.token(SCOPE_ALL_MISSIONS, organization_id=10))
 
-        self.assertTrue(check_token_scope(request, organization=self.resource(10)))
+        self.assertFalse(check_token_scope(request, organization=self.resource(10)))
         self.assertFalse(check_token_scope(request, organization=self.resource(11)))
 
     def test_token_forbidden_response_rejects_scope_mismatch(self):
@@ -174,3 +175,19 @@ class TokenHelperTestCase(SimpleTestCase):
         response = token_forbidden_response(request, mission=self.resource(14), write=True)
 
         self.assertIsNone(response)
+
+    def test_scoped_tokens_require_resource_context(self):
+        """
+        A missing resource cannot establish permission for a scoped token.
+        """
+        for scope in (SCOPE_MISSION, SCOPE_ASSET, SCOPE_ORGANIZATION, SCOPE_ALL_ASSETS, SCOPE_ALL_MISSIONS):
+            with self.subTest(scope=scope):
+                self.assertFalse(check_token_scope(self.request(self.token(scope))))
+
+    def test_read_permission_required(self):
+        """
+        Write permission alone does not grant read access.
+        """
+        request = self.request(self.token(can_read=False, can_write=True))
+        self.assertEqual(token_forbidden_response(request).status_code, 403)
+        self.assertIsNone(token_forbidden_response(request, write=True))

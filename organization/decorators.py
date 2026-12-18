@@ -51,7 +51,7 @@ def organization_assets_admin(view_func):
         organization_member = organization_member_get(kwargs['organization_id'], args[0].user)
         kwargs.pop('organization_id')
         if organization_member.is_asset_admin():
-            forbidden = token_forbidden_response(args[0], organization=organization_member.organization, write=True)
+            forbidden = token_forbidden_response(args[0], organization=organization_member.organization, write=True, admin=True)
             if forbidden is not None:
                 return forbidden
             return view_func(*args, organization_member=organization_member, **kwargs)

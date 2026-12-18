@@ -56,6 +56,41 @@ def token_allows_admin(request):
     return token is None or token.can_admin
 
 
+def _resource_matches(resource, pk):
+    """
+    Return whether a resource object matches a token FK id.
+    """
+    return resource is not None and pk is not None and resource.pk == pk
+
+
+def _mission_belongs_to_organization(mission, organization_id):
+    """
+    Return whether a mission is linked to an organization.
+    """
+    if mission is None or organization_id is None:
+        return False
+    from mission.models import MissionOrganization  # pylint: disable=import-outside-toplevel
+    return MissionOrganization.objects.filter(
+        mission=mission,
+        organization_id=organization_id,
+        removed__isnull=True,
+    ).exists()
+
+
+def _asset_belongs_to_organization(asset, organization_id):
+    """
+    Return whether an asset is linked to an organization.
+    """
+    if asset is None or organization_id is None:
+        return False
+    from organization.models import OrganizationAsset  # pylint: disable=import-outside-toplevel
+    return OrganizationAsset.objects.filter(
+        asset=asset,
+        organization_id=organization_id,
+        removed__isnull=True,
+    ).exists()
+
+
 def check_token_scope(request, *, organization=None, mission=None, asset=None):
     # pylint: disable=too-many-return-statements,too-many-branches
     """
@@ -74,32 +109,42 @@ def check_token_scope(request, *, organization=None, mission=None, asset=None):
         return True
 
     if scope == SCOPE_ALL_ORGANIZATIONS:
-        return True
+        if organization is not None:
+            return True
+        if mission is not None:
+            return True
+        if asset is not None:
+            return True
+        return False
 
     if scope == SCOPE_ORGANIZATION:
-        if organization is None:
+        if _resource_matches(organization, token.organization_id):
             return True
-        return token.organization_id == organization.pk
+        if _mission_belongs_to_organization(mission, token.organization_id):
+            return True
+        if _asset_belongs_to_organization(asset, token.organization_id):
+            return True
+        return False
 
     if scope == SCOPE_ALL_MISSIONS:
-        if token.organization_id and organization:
-            return token.organization_id == organization.pk
+        if mission is None:
+            return False
+        if token.organization_id:
+            return _mission_belongs_to_organization(mission, token.organization_id)
         return True
 
     if scope == SCOPE_MISSION:
-        if mission is None:
-            return True
-        return token.mission_id == mission.pk
+        return _resource_matches(mission, token.mission_id)
 
     if scope == SCOPE_ALL_ASSETS:
-        if token.organization_id and organization:
-            return token.organization_id == organization.pk
+        if asset is None:
+            return False
+        if token.organization_id:
+            return _asset_belongs_to_organization(asset, token.organization_id)
         return True
 
     if scope == SCOPE_ASSET:
-        if asset is None:
-            return True
-        return token.asset_id == asset.pk
+        return _resource_matches(asset, token.asset_id)
 
     return False
 
@@ -126,6 +171,8 @@ def token_forbidden_response(
     if not check_token_scope(request, organization=organization, mission=mission, asset=asset):
         return HttpResponseForbidden()
     if admin and not token_allows_admin(request):
+        return HttpResponseForbidden()
+    if not write and not admin and not token_allows_read(request):
         return HttpResponseForbidden()
     if write and not token_allows_write(request):
         return HttpResponseForbidden()
