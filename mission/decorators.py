@@ -10,6 +10,10 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.contrib.auth import get_user_model
 
 from organization.models import OrganizationMember
+from tokens.helpers import (
+    token_forbidden_response,
+    token_request_requires_write,
+)
 
 from .models import Mission, MissionUser, MissionAsset, MissionOrganization
 
@@ -57,8 +61,15 @@ def mission_is_member_no_variable(view_func):
     Make sure that user is a member of the mission
     """
     def wrapper_is_member(*args, **kwargs):
-        mission_user_get(kwargs['mission_id'], args[0].user)
+        mission_user = mission_user_get(kwargs['mission_id'], args[0].user)
         kwargs.pop('mission_id')
+        forbidden = token_forbidden_response(
+            args[0],
+            mission=mission_user.mission,
+            write=token_request_requires_write(args[0]),
+        )
+        if forbidden is not None:
+            return forbidden
         return view_func(*args, **kwargs)
     return wrapper_is_member
 
@@ -70,6 +81,13 @@ def mission_is_member(view_func):
     def wrapper_is_member(*args, **kwargs):
         mission_user = mission_user_get(kwargs['mission_id'], args[0].user)
         kwargs.pop('mission_id')
+        forbidden = token_forbidden_response(
+            args[0],
+            mission=mission_user.mission,
+            write=token_request_requires_write(args[0]),
+        )
+        if forbidden is not None:
+            return forbidden
         return view_func(*args, mission_user=mission_user, **kwargs)
     return wrapper_is_member
 
@@ -104,6 +122,9 @@ def mission_is_member_open(view_func):
         closed = mission_closed_response(mission_user.mission)
         if closed is not None:
             return closed
+        forbidden = token_forbidden_response(args[0], mission=mission_user.mission, write=True)
+        if forbidden is not None:
+            return forbidden
         return view_func(*args, mission_user=mission_user, **kwargs)
     return wrapper_is_member_open
 
@@ -122,6 +143,9 @@ def mission_open_required(view_method):
         closed = mission_closed_response(mission_user.mission)
         if closed is not None:
             return closed
+        forbidden = token_forbidden_response(request, mission=mission_user.mission, write=True)
+        if forbidden is not None:
+            return forbidden
         return view_method(self, request, *args, mission_user=mission_user, **kwargs)
     return wrapper
 
@@ -134,6 +158,9 @@ def mission_is_admin(view_func):
         mission_user = mission_user_get(kwargs['mission_id'], args[0].user)
         kwargs.pop('mission_id')
         if mission_user.is_admin():
+            forbidden = token_forbidden_response(args[0], mission=mission_user.mission, admin=True)
+            if forbidden is not None:
+                return forbidden
             return view_func(*args, mission_user=mission_user, **kwargs)
         return HttpResponseForbidden("You are not an admin for this Mission")
     return wrapper_is_admin

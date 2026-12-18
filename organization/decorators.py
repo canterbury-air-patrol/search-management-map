@@ -5,6 +5,10 @@ from django.http import HttpResponseForbidden, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404
 
 from assets.models import Asset
+from tokens.helpers import (
+    token_forbidden_response,
+    token_request_requires_write,
+)
 
 from .helpers import organization_user_is_asset_recorder, organization_user_is_asset_radio_operator
 from .models import Organization, OrganizationMember
@@ -31,6 +35,9 @@ def organization_is_admin(view_func):
         organization_member = organization_member_get(kwargs['organization_id'], args[0].user)
         kwargs.pop('organization_id')
         if organization_member.is_admin():
+            forbidden = token_forbidden_response(args[0], organization=organization_member.organization, admin=True)
+            if forbidden is not None:
+                return forbidden
             return view_func(*args, organization_member=organization_member, **kwargs)
         return HttpResponseForbidden("You are not an admin for this Organization")
     return wrapper_is_admin
@@ -44,6 +51,9 @@ def organization_assets_admin(view_func):
         organization_member = organization_member_get(kwargs['organization_id'], args[0].user)
         kwargs.pop('organization_id')
         if organization_member.is_asset_admin():
+            forbidden = token_forbidden_response(args[0], organization=organization_member.organization, write=True)
+            if forbidden is not None:
+                return forbidden
             return view_func(*args, organization_member=organization_member, **kwargs)
         return HttpResponseForbidden("You are not allowed to modify assets to this Organization")
     return wrapper_is_asset_admin
@@ -57,6 +67,9 @@ def organization_is_radio_operator(view_func):
         organization_member = organization_member_get(kwargs['organization_id'], args[0].user)
         kwargs.pop('organization_id')
         if organization_member.is_radio_operator():
+            forbidden = token_forbidden_response(args[0], organization=organization_member.organization, write=True)
+            if forbidden is not None:
+                return forbidden
             return view_func(*args, organization_member=organization_member, **kwargs)
         return HttpResponseForbidden("You are not a radio operator for this organization")
     return wrapper_is_radio_operator
@@ -84,6 +97,13 @@ def asset_permission_required(check_fn, error_message):
             asset = get_object_or_404(Asset, pk=kwargs['asset_id'])
             if not check_fn(request.user, asset):
                 return HttpResponseForbidden(error_message)
+            forbidden = token_forbidden_response(
+                request,
+                asset=asset,
+                write=token_request_requires_write(request),
+            )
+            if forbidden is not None:
+                return forbidden
             kwargs.pop('asset_id')
             return view_func(request, *args, asset=asset, **kwargs)
         return wrapper
@@ -135,6 +155,13 @@ def asset_id_in_get_post(view_func):
         asset = get_object_or_404(Asset, pk=asset_id)
         if not user_can_operate_asset(request.user, asset):
             return HttpResponseForbidden("Wrong User for Asset")
+        forbidden = token_forbidden_response(
+            request,
+            asset=asset,
+            write=token_request_requires_write(request),
+        )
+        if forbidden is not None:
+            return forbidden
         return view_func(request, *args, asset=asset, **kwargs)
     return wrapper
 

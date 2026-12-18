@@ -27,6 +27,7 @@ from .models import (
     SCOPE_ORGANIZATION,
     TOKEN_MARKER,
 )
+from .test_helpers import create_api_token
 
 
 class APITokenTestCase(TestCase):
@@ -35,21 +36,6 @@ class APITokenTestCase(TestCase):
     """
     def setUp(self):
         self.user = get_user_model().objects.create_user('token-user')
-
-    def create_token(self, **kwargs):
-        """
-        Create a persisted token and return its raw value with the model row.
-        """
-        raw, prefix, key = APIToken.generate()
-        kwargs.setdefault('scope_type', SCOPE_GLOBAL)
-        token = APIToken.objects.create(
-            key=key,
-            prefix=prefix,
-            name='test token',
-            owner=self.user,
-            **kwargs,
-        )
-        return raw, token
 
     def test_generate_returns_raw_prefix_and_hash(self):
         """
@@ -67,7 +53,7 @@ class APITokenTestCase(TestCase):
         """
         An active token can be looked up from its raw secret.
         """
-        raw, token = self.create_token()
+        raw, token = create_api_token(self.user)
 
         self.assertEqual(APIToken.lookup(raw), token)
 
@@ -75,7 +61,7 @@ class APITokenTestCase(TestCase):
         """
         Unknown raw secrets do not match any token.
         """
-        self.create_token()
+        create_api_token(self.user)
 
         self.assertIsNone(APIToken.lookup(TOKEN_MARKER + '0' * 64))
 
@@ -90,7 +76,7 @@ class APITokenTestCase(TestCase):
         """
         A secret without the token marker is refused, even if its digest matches.
         """
-        raw, token = self.create_token()
+        raw, token = create_api_token(self.user)
         unmarked = raw[len(TOKEN_MARKER):]
         token.key = hashlib.sha256(unmarked.encode()).hexdigest()
         token.save(update_fields=['key'])
@@ -101,7 +87,7 @@ class APITokenTestCase(TestCase):
         """
         Revoked tokens are treated as invalid.
         """
-        raw, _token = self.create_token(revoked=True)
+        raw, _token = create_api_token(self.user, revoked=True)
 
         self.assertIsNone(APIToken.lookup(raw))
 
@@ -109,7 +95,7 @@ class APITokenTestCase(TestCase):
         """
         Expired tokens are treated as invalid.
         """
-        raw, _token = self.create_token(expires=timezone.now() - timedelta(seconds=1))
+        raw, _token = create_api_token(self.user, expires=timezone.now() - timedelta(seconds=1))
 
         self.assertIsNone(APIToken.lookup(raw))
 
@@ -118,7 +104,7 @@ class APITokenTestCase(TestCase):
         A token is already invalid at its exact expiry time.
         """
         expires = timezone.now() + timedelta(hours=1)
-        raw, _token = self.create_token(expires=expires)
+        raw, _token = create_api_token(self.user, expires=expires)
 
         with patch('tokens.models.timezone.now', return_value=expires):
             self.assertIsNone(APIToken.lookup(raw))
@@ -127,7 +113,7 @@ class APITokenTestCase(TestCase):
         """
         Tokens with a future expiry are still valid.
         """
-        raw, token = self.create_token(expires=timezone.now() + timedelta(hours=1))
+        raw, token = create_api_token(self.user, expires=timezone.now() + timedelta(hours=1))
 
         self.assertEqual(APIToken.lookup(raw), token)
 
