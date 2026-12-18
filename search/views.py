@@ -33,20 +33,13 @@ from organization.decorators import asset_id_in_get_post, asset_is_operator
 from data.decorators import data_get_mission_id
 from data.models import GeoTimeLabel
 from data.view_helpers import to_kml, to_geojson
-from mission.models import Mission, MissionAsset, AssetCommand
+from mission.models import MissionAsset, AssetCommand
 from mission.decorators import mission_is_member, mission_is_member_open, mission_asset_get_mission, mission_asset_get, mission_user_get, mission_closed_response
 from mission.helpers import user_can_command_asset
 from timeline.helpers import timeline_record_search_finished
 from .decorators import search_from_id
 from .models import Search, SearchParams, ExpandingBoxSearchParams, TrackLineCreepingSearchParams, TERMINAL_COMPLETED, TERMINAL_DELETED, TERMINAL_REPLACED, search_terminal_state
 from .view_helpers import check_searches_in_progress
-
-
-def mission_get(mission_id):
-    """
-    Convert a mission id into an object
-    """
-    return get_object_or_404(Mission, pk=mission_id)
 
 
 def get_search_datum(request, geo_id, geo_type):
@@ -325,12 +318,13 @@ def search_notstarted_user(request, search_class, current_only):
     return to_geojson(search_class, search_class.all_current_user(request.user, current_only=current_only, started=False, finished=False))
 
 
-def search_notstarted_kml(request, mission_id, search_class):
+@login_required
+@mission_is_member
+def search_notstarted_kml(request, mission_user, search_class):
     """
     Get a list of all the not started (search_type) searches (as kml)
     """
-    mission = mission_get(mission_id)
-    return to_kml(search_class, search_class.all_current(mission, started=False, finished=False))
+    return to_kml(search_class, search_class.all_current(mission_user.mission, started=False, finished=False))
 
 
 @login_required
@@ -350,12 +344,13 @@ def search_inprogress_user(request, search_class, current_only):
     return to_geojson(search_class, search_class.all_current_user(request.user, current_only=current_only, started=True, finished=False))
 
 
-def search_inprogress_kml(request, mission_id, search_class):
+@login_required
+@mission_is_member
+def search_inprogress_kml(request, mission_user, search_class):
     """
     Get a list of all the inprogress (search_type) searches (as kml)
     """
-    mission = mission_get(mission_id)
-    return to_kml(search_class, search_class.all_current(mission, started=True, finished=False))
+    return to_kml(search_class, search_class.all_current(mission_user.mission, started=True, finished=False))
 
 
 @login_required
@@ -375,12 +370,13 @@ def search_completed_user(request, search_class, current_only):
     return to_geojson(search_class, search_class.all_current_user(request.user, current_only=current_only, started=True, finished=True))
 
 
-def search_completed_kml(request, mission_id, search_class):
+@login_required
+@mission_is_member
+def search_completed_kml(request, mission_user, search_class):
     """
     Get a list of all the completed (search_class) searches (as kml)
     """
-    mission = mission_get(mission_id)
-    return to_kml(search_class, search_class.all_current(mission, started=True, finished=True))
+    return to_kml(search_class, search_class.all_current(mission_user.mission, started=True, finished=True))
 
 
 @method_decorator(login_required, name="dispatch")

@@ -146,3 +146,86 @@ class TokenProtectedViewTestCase(TestCase):
             with self.subTest(method=method.__name__):
                 self.assertEqual(method(path, **self.bearer(writer)).status_code, 403)
                 self.assertEqual(method(path, **self.bearer(admin)).status_code, 200)
+
+    def test_unmarked_views_and_admin_reject_tokens(self):
+        """
+        Token grants do not grant access to session-only views or Django admin.
+        """
+        owner = self.smm.user1
+        owner.is_staff = True
+        owner.save(update_fields=['is_staff'])
+        raw, _ = create_api_token(owner, can_write=True, can_admin=True)
+        client = Client(enforce_csrf_checks=True)
+        self.assertEqual(client.get('/admin/', **self.bearer(raw)).status_code, 403)
+        self.assertEqual(client.get('/mission/list/', **self.bearer(raw)).status_code, 403)
+        self.assertEqual(self.client.post('/mission/new/', **self.bearer(raw)).status_code, 403)
+
+    def test_bearer_scheme_and_spacing(self):
+        """
+        Bearer scheme matching ignores case and accepts multiple spaces.
+        """
+        raw, _ = create_api_token(self.smm.user1)
+        path = f'/mission/{self.mission.mission_pk}/details/'
+        for scheme in ('bearer', 'BeArEr', 'Bearer  '):
+            with self.subTest(scheme=scheme):
+                response = self.client.get(path, HTTP_ACCEPT='application/json', HTTP_AUTHORIZATION=f'{scheme} {raw}')
+                self.assertEqual(response.status_code, 200)
+
+    def test_empty_credentials_rejected_with_session(self):
+        """
+        Empty credentials must not select the session or a lower-priority key.
+        """
+        self.client.force_login(self.smm.user1)
+        path = f'/mission/{self.mission.mission_pk}/details/'
+        raw, _ = create_api_token(self.smm.user1)
+        for header in ('Bearer', 'Bearer ', 'bEaReR   '):
+            with self.subTest(header=header):
+                response = self.client.get(path, HTTP_AUTHORIZATION=header, HTTP_X_API_KEY=raw)
+                self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.client.get(path, HTTP_X_API_KEY='').status_code, 401)
+        self.assertEqual(self.client.get(path, {'token': ''}).status_code, 401)
+
+    def test_read_disabled_and_inactive_owner(self):
+        """
+        Read access requires both a read grant and an active owner.
+        """
+        owner = self.smm.user1
+        path = f'/mission/{self.mission.mission_pk}/details/'
+        writer, _ = create_api_token(owner, can_read=False, can_write=True)
+        self.assertEqual(self.client.get(path, **self.bearer(writer)).status_code, 403)
+        reader, _ = create_api_token(owner)
+        owner.is_active = False
+        owner.save(update_fields=['is_active'])
+        self.assertEqual(self.client.get(path, **self.bearer(reader)).status_code, 401)
+
+    def test_token_reaches_object_lookup_through_stacked_decorators(self):
+        """Missing objects return 404 once the middleware recognizes the wrapped views."""
+        raw, _token = create_api_token(self.smm.user1, can_write=True)
+        routes = (
+            ('get', '/image/0/full/'),
+            ('get', '/image/0/thumbnail/'),
+            ('post', '/search/0/queue/'),
+            ('delete', '/search/0/queue/'),
+            ('post', '/search/0/abandon/'),
+            ('post', '/data/pois/0/replace/'),
+            ('post', '/data/userlines/0/replace/'),
+            ('post', '/data/userpolygons/0/replace/'),
+        )
+        for method, url in routes:
+            with self.subTest(method=method, url=url):
+                response = getattr(self.client, method)(url, **self.bearer(raw))
+                self.assertEqual(response.status_code, 404)
+
+    def test_scoped_write_and_session_csrf(self):
+        """
+        A valid write token authorizes the request without changing session CSRF rules.
+        """
+        client = Client(enforce_csrf_checks=True)
+        path = f'/mission/{self.mission.mission_pk}/timeline/'
+        raw, _ = create_api_token(
+            self.smm.user1, scope_type=SCOPE_MISSION, mission=self.mission.get_object(), can_write=True,
+        )
+        data = {'message': 'scoped write'}
+        self.assertEqual(client.post(path, data, **self.bearer(raw)).status_code, 200)
+        client.force_login(self.smm.user1)
+        self.assertEqual(client.post(path, data).status_code, 403)

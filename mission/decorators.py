@@ -11,6 +11,7 @@ from django.contrib.auth import get_user_model
 
 from organization.models import OrganizationMember
 from tokens.helpers import (
+    token_auth_allowed,
     token_forbidden_response,
     token_request_requires_write,
 )
@@ -60,6 +61,7 @@ def mission_is_member_no_variable(view_func):
     """
     Make sure that user is a member of the mission
     """
+    @wraps(view_func)
     def wrapper_is_member(*args, **kwargs):
         mission_user = mission_user_get(kwargs['mission_id'], args[0].user)
         kwargs.pop('mission_id')
@@ -71,13 +73,14 @@ def mission_is_member_no_variable(view_func):
         if forbidden is not None:
             return forbidden
         return view_func(*args, **kwargs)
-    return wrapper_is_member
+    return token_auth_allowed(wrapper_is_member)
 
 
 def mission_is_member(view_func):
     """
     Make sure that user is a member of the mission
     """
+    @wraps(view_func)
     def wrapper_is_member(*args, **kwargs):
         mission_user = mission_user_get(kwargs['mission_id'], args[0].user)
         kwargs.pop('mission_id')
@@ -89,7 +92,7 @@ def mission_is_member(view_func):
         if forbidden is not None:
             return forbidden
         return view_func(*args, mission_user=mission_user, **kwargs)
-    return wrapper_is_member
+    return token_auth_allowed(wrapper_is_member)
 
 
 def mission_closed_response(mission):
@@ -116,6 +119,7 @@ def mission_is_member_open(view_func):
     instead. Closed missions are read-only, so mutations are rejected with 403
     (re-opening a mission is handled separately).
     """
+    @wraps(view_func)
     def wrapper_is_member_open(*args, **kwargs):
         mission_user = mission_user_get(kwargs['mission_id'], args[0].user)
         kwargs.pop('mission_id')
@@ -126,7 +130,7 @@ def mission_is_member_open(view_func):
         if forbidden is not None:
             return forbidden
         return view_func(*args, mission_user=mission_user, **kwargs)
-    return wrapper_is_member_open
+    return token_auth_allowed(wrapper_is_member_open)
 
 
 def mission_open_required(view_method, *, admin=False):
@@ -147,7 +151,7 @@ def mission_open_required(view_method, *, admin=False):
         if forbidden is not None:
             return forbidden
         return view_method(self, request, *args, mission_user=mission_user, **kwargs)
-    return wrapper
+    return token_auth_allowed(wrapper)
 
 
 def mission_admin_required(view_method):
@@ -162,6 +166,7 @@ def mission_is_admin(view_func):
     """
     Make sure the user is a member and they have an admin role of the mission
     """
+    @wraps(view_func)
     def wrapper_is_admin(*args, **kwargs):
         mission_user = mission_user_get(kwargs['mission_id'], args[0].user)
         kwargs.pop('mission_id')
@@ -171,7 +176,7 @@ def mission_is_admin(view_func):
                 return forbidden
             return view_func(*args, mission_user=mission_user, **kwargs)
         return HttpResponseForbidden("You are not an admin for this Mission")
-    return wrapper_is_admin
+    return token_auth_allowed(wrapper_is_admin)
 
 
 def mission_can_add_organization(view_func):
