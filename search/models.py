@@ -676,3 +676,10 @@ class TrackLineCreepingSearchParams(SearchParams):
         (searching will occur width/2 either side of the track)
         """
         return self._width
+
+
+class SearchCreation(models.Model):
+    """Reserve a caller's retry key and link it to the search in one transaction."""
+    key_hash = models.CharField(max_length=64, primary_key=True)
+    request_hash = models.CharField(max_length=64)
+    search = models.OneToOneField(Search, null=True, on_delete=models.CASCADE)

@@ -12,12 +12,17 @@ Basic overview of presented API:
  - List all completed searches
  - Details
 """
+import hashlib
+import json
+
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.http import (
     Http404,
     HttpResponse,
     HttpResponseBadRequest,
     HttpResponseForbidden,
+    HttpResponseGone,
     HttpResponseNotFound,
     JsonResponse,
 )
@@ -40,6 +45,7 @@ from mission.helpers import user_can_command_asset
 from timeline.helpers import timeline_record_search_finished
 from tokens.helpers import (
     cross_mission_token_forbidden_response,
+    get_api_token,
     token_auth_allowed,
     check_token_scope,
     restrict_to_token_organization,
@@ -48,7 +54,7 @@ from tokens.helpers import (
     token_request_requires_write,
 )
 from .decorators import search_from_id
-from .models import Search, SearchParams, ExpandingBoxSearchParams, TrackLineCreepingSearchParams, TERMINAL_COMPLETED, TERMINAL_DELETED, TERMINAL_REPLACED, search_terminal_state
+from .models import Search, SearchCreation, SearchParams, ExpandingBoxSearchParams, TrackLineCreepingSearchParams, TERMINAL_COMPLETED, TERMINAL_DELETED, TERMINAL_REPLACED, search_terminal_state
 from .view_helpers import check_searches_in_progress
 
 
@@ -410,6 +416,45 @@ def search_completed_kml(request, mission_user, search_class):
     return to_kml(search_class, search_class.all_current(mission_user.mission, started=True, finished=True))
 
 
+def _search_request_hash(path, params):
+    """Compare the inputs used to generate the search after parsing defaults and numbers."""
+    datum = params.from_geo()
+    payload = (path, datum.mission_id, datum.pk, params.asset_type().pk, params.sweep_width())
+    if isinstance(params, ExpandingBoxSearchParams):
+        payload += (params.iterations(), params.first_bearing())
+    elif isinstance(params, TrackLineCreepingSearchParams):
+        payload += (params.width(),)
+    return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+
+
+def _save_search(request, create, params):
+    """Handle retries only after the view has authorized the datum and parsed inputs."""
+    key = request.headers.get('Idempotency-Key')
+    if key is None:
+        return to_geojson(Search, [create(params, save=True)])
+    if not key.strip() or len(key) > 255:
+        return HttpResponseBadRequest("Invalid Idempotency-Key")
+    token = get_api_token(request)
+    identity = (request.user.pk, token.pk if token else None, key)
+    key_hash = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    request_hash = _search_request_hash(request.path_info, params)
+
+    # The unique key serializes concurrent inserts. A failed save rolls back
+    # the reservation, search and timeline entry together.
+    with transaction.atomic():
+        creation, reserved = SearchCreation.objects.get_or_create(
+            key_hash=key_hash, defaults={'request_hash': request_hash},
+        )
+        if reserved:
+            creation.search = create(params, save=True)
+            creation.save(update_fields=['search'])
+        elif creation.request_hash != request_hash:
+            return HttpResponse("Idempotency-Key already used for another request", status=409)
+        elif creation.search.deleted_at is not None:
+            return HttpResponseGone("Search has been deleted")
+        return to_geojson(Search, [creation.search])
+
+
 @method_decorator(token_auth_allowed, name="dispatch")
 @method_decorator(login_required, name="dispatch")
 class SectorSearchCreateView(View):
@@ -427,7 +472,7 @@ class SectorSearchCreateView(View):
         poi = get_search_datum(request, request.POST.get('poi_id'), 'poi')
         asset_type = get_object_or_404(AssetType, pk=request.POST.get('asset_type_id'))
         params = SearchParams(poi, asset_type, request.user, request.POST.get('sweep_width'))
-        return to_geojson(Search, [Search.create_sector_search(params, save=True)])
+        return _save_search(request, Search.create_sector_search, params)
 
 
 @method_decorator(token_auth_allowed, name="dispatch")
@@ -451,7 +496,7 @@ class ExpandingBoxSearchCreateView(View):
         sweep_width = float(request.POST.get('sweep_width'))
         first_bearing = _parse_first_bearing(request.POST.get('first_bearing'))
         params = ExpandingBoxSearchParams(poi, asset_type, request.user, sweep_width, request.POST.get('iterations'), first_bearing)
-        return to_geojson(Search, [Search.create_expanding_box_search(params, save=True)])
+        return _save_search(request, Search.create_expanding_box_search, params)
 
 
 @method_decorator(token_auth_allowed, name="dispatch")
@@ -471,7 +516,7 @@ class TrackLineSearchCreateView(View):
         line = get_search_datum(request, request.POST.get('line_id'), 'line')
         asset_type = get_object_or_404(AssetType, pk=request.POST.get('asset_type_id'))
         params = SearchParams(line, asset_type, request.user, request.POST.get('sweep_width'))
-        return to_geojson(Search, [Search.create_track_line_search(params, save=True)])
+        return _save_search(request, Search.create_track_line_search, params)
 
 
 @method_decorator(token_auth_allowed, name="dispatch")
@@ -491,7 +536,7 @@ class ShoreLineSearchCreateView(View):
         line = get_search_datum(request, request.POST.get('line_id'), 'line')
         asset_type = get_object_or_404(AssetType, pk=request.POST.get('asset_type_id'))
         params = SearchParams(line, asset_type, request.user, request.POST.get('sweep_width'))
-        return to_geojson(Search, [Search.create_shore_line_search(params, save=True)])
+        return _save_search(request, Search.create_shore_line_search, params)
 
 
 @method_decorator(token_auth_allowed, name="dispatch")
@@ -511,7 +556,7 @@ class TrackCreepingLineSearchCreateView(View):
         line = get_search_datum(request, request.POST.get('line_id'), 'line')
         asset_type = get_object_or_404(AssetType, pk=request.POST.get('asset_type_id'))
         params = TrackLineCreepingSearchParams(line, asset_type, request.user, request.POST.get('sweep_width'), request.POST.get('width'))
-        return to_geojson(Search, [Search.create_track_line_creeping_search(params, save=True)])
+        return _save_search(request, Search.create_track_line_creeping_search, params)
 
 
 @method_decorator(token_auth_allowed, name="dispatch")
@@ -531,7 +576,7 @@ class PolygonCreepingLineSearchCreateView(View):
         poly = get_search_datum(request, request.POST.get('poly_id'), 'polygon')
         asset_type = get_object_or_404(AssetType, pk=request.POST.get('asset_type_id'))
         params = SearchParams(poly, asset_type, request.user, request.POST.get('sweep_width'))
-        return to_geojson(Search, [Search.create_polygon_creeping_line_search(params, save=True)])
+        return _save_search(request, Search.create_polygon_creeping_line_search, params)
 
 
 @method_decorator(login_required, name="dispatch")
