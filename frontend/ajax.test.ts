@@ -120,6 +120,23 @@ describe('smmPost', () => {
     expect(options.body.toString()).toBe('name=a&count=2')
   })
 
+  it('aborts a stalled response body even after headers arrive', async () => {
+    vi.useFakeTimers()
+    try {
+      fetchMock.mockImplementationOnce(async (_, { signal }) => ({
+        ok: true,
+        text: () => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+      }))
+      const pending = smmPost('/api/thing/', {})
+      const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.advanceTimersByTimeAsync(30000)
+      expect(lastCall()[1].signal.aborted).toBe(true)
+      await rejected
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('passes a FormData body through verbatim', async () => {
     fetchMock.mockResolvedValue(mockResponse({ ok: true, text: 'ok' }))
     const fd = new FormData()
