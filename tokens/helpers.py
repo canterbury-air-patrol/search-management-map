@@ -16,6 +16,11 @@ from .models import (
 
 
 SAFE_METHODS = ('GET', 'HEAD', 'OPTIONS')
+CROSS_MISSION_READ_SCOPES = (
+    SCOPE_GLOBAL,
+    SCOPE_ALL_MISSIONS,
+    SCOPE_ALL_ORGANIZATIONS,
+)
 TOKEN_AUTH_ALLOWED_ATTR = '_smm_token_auth_allowed'
 
 
@@ -185,6 +190,26 @@ def token_request_requires_write(request):
     Return whether this request method should require token write permission.
     """
     return request.method not in SAFE_METHODS
+
+
+def cross_mission_token_forbidden_response(request):
+    """
+    Return 403 if a token cannot read cross-mission aggregate endpoints.
+
+    Session-authenticated requests have no API token, so existing login and
+    membership checks keep controlling access.
+    """
+    token = get_api_token(request)
+    if token is None:
+        return None
+
+    if not token_allows_read(request):
+        return HttpResponseForbidden()
+
+    if token.scope_type not in CROSS_MISSION_READ_SCOPES:
+        return HttpResponseForbidden()
+
+    return None
 
 
 def token_forbidden_response(
