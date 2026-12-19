@@ -8,6 +8,7 @@ from django.test import SimpleTestCase
 
 from .helpers import (
     check_token_scope,
+    cross_mission_token_forbidden_response,
     get_api_token,
     request_has_invalid_token,
     token_allows_admin,
@@ -19,6 +20,7 @@ from .models import (
     APIToken,
     SCOPE_ALL_ASSETS,
     SCOPE_ALL_MISSIONS,
+    SCOPE_ALL_ORGANIZATIONS,
     SCOPE_ASSET,
     SCOPE_GLOBAL,
     SCOPE_MISSION,
@@ -191,3 +193,46 @@ class TokenHelperTestCase(SimpleTestCase):
         request = self.request(self.token(can_read=False, can_write=True))
         self.assertEqual(token_forbidden_response(request).status_code, 403)
         self.assertIsNone(token_forbidden_response(request, write=True))
+
+    def test_cross_mission_guard_allows_session_requests(self):
+        """
+        Cross-mission aggregate checks defer to session auth without a token.
+        """
+        response = cross_mission_token_forbidden_response(self.request())
+
+        self.assertIsNone(response)
+
+    def test_cross_mission_guard_rejects_resource_scoped_token(self):
+        """
+        Mission-scoped tokens cannot read cross-mission aggregate endpoints.
+        """
+        response = cross_mission_token_forbidden_response(self.request(self.token(SCOPE_MISSION)))
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_cross_mission_guard_rejects_token_without_read_permission(self):
+        """
+        Cross-mission aggregate endpoints require token read permission.
+        """
+        response = cross_mission_token_forbidden_response(self.request(self.token(
+            SCOPE_ALL_MISSIONS,
+            can_read=False,
+        )))
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_cross_mission_guard_allows_cross_mission_scopes(self):
+        """
+        Global, all-organization, and all-missions tokens can read aggregates.
+        """
+        scopes = (
+            SCOPE_GLOBAL,
+            SCOPE_ALL_ORGANIZATIONS,
+            SCOPE_ALL_MISSIONS,
+        )
+
+        for scope in scopes:
+            with self.subTest(scope=scope):
+                response = cross_mission_token_forbidden_response(self.request(self.token(scope)))
+
+                self.assertIsNone(response)
