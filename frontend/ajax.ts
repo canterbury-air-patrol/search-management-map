@@ -5,15 +5,6 @@ const DEFAULT_TIMEOUT_MS = 30000
 type RequestDataValue = string | number | boolean | null | undefined
 type RequestData = Record<string, RequestDataValue>
 
-function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs: number | null = DEFAULT_TIMEOUT_MS) {
-  if (timeoutMs == null) {
-    return fetch(url, options)
-  }
-  const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
-  return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timeoutId))
-}
-
 function csrfHeaders(extra?: Record<string, string>): Record<string, string> {
   const token = cookieJar.get<string | undefined>('csrftoken')
   if (!token) {
@@ -48,7 +39,10 @@ function request<T>(
   timeoutMs: number | null = DEFAULT_TIMEOUT_MS
 ): Promise<T> {
   let errorHandled = false
-  return fetchWithTimeout(url, options, timeoutMs)
+  // Fetch resolves at headers. Keep the signal active while reading the body too.
+  const controller = new AbortController()
+  const timeoutId = timeoutMs == null ? undefined : setTimeout(() => controller.abort(), timeoutMs)
+  return fetch(url, { ...options, signal: controller.signal })
     .then(async (r): Promise<T> => {
       if (!r.ok) {
         errorHandled = true
@@ -63,6 +57,7 @@ function request<T>(
       }
       return parse(r)
     })
+    .finally(() => clearTimeout(timeoutId))
     .then((data) => {
       try {
         success?.(data)
@@ -87,12 +82,18 @@ function smmGetJSON<T = unknown>(url: string, data?: RequestData, success?: (dat
 
 /** POST helper. Pass a flat object for an x-www-form-urlencoded body
  *  (subject to the default request timeout), or a FormData / URLSearchParams
- *  to use it as the body verbatim (no timeout - typical for uploads). */
-function smmPost(url: string, data: RequestData | FormData | URLSearchParams, success?: (data: unknown) => void, error?: (data?: unknown) => void) {
+ *  to use it as the body verbatim. Only FormData uploads skip the timeout. */
+function smmPost(
+  url: string,
+  data: RequestData | FormData | URLSearchParams,
+  success?: (data: unknown) => void,
+  error?: (data?: unknown) => void,
+  headers?: Record<string, string>
+) {
   const isRaw = data instanceof FormData || data instanceof URLSearchParams
   const body = isRaw ? data : buildSearchParams(data)
   const timeoutMs = data instanceof FormData ? null : DEFAULT_TIMEOUT_MS
-  return request(url, { method: 'POST', headers: csrfHeaders(), body }, (r) => r.text(), success, error, timeoutMs)
+  return request<string>(url, { method: 'POST', headers: csrfHeaders(headers), body }, (r) => r.text(), success, error, timeoutMs)
 }
 
 function smmPatch(url: string, data: Record<string, unknown>, success?: (data: string) => void, error?: (data?: unknown) => void) {
