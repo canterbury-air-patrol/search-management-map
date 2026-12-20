@@ -11,7 +11,7 @@ from mission.tests import MissionFunctions
 from smm.tests import SMMTestUsers
 from timeline.models import TimeLineEntry
 
-from .models import SCOPE_ALL_MISSIONS, SCOPE_MISSION
+from .models import SCOPE_ALL_ASSETS, SCOPE_ALL_MISSIONS, SCOPE_MISSION
 from .test_helpers import create_api_token
 
 
@@ -57,6 +57,16 @@ class TokenProtectedViewTestCase(TestCase):
         response = self.client.get('/admin/', **self.bearer('garbage'))
 
         self.assertEqual(response.status_code, 401)
+
+    def test_all_assets_token_reads_owned_asset(self):
+        """
+        An all-assets token grants access to the user's own asset details.
+        """
+        assets = AssetsHelpers(self.smm)
+        asset = assets.create_asset(owner=self.smm.user1)
+        raw, _ = create_api_token(self.smm.user1, scope_type=SCOPE_ALL_ASSETS)
+
+        assets.check_asset_details(self, asset, client=Client(**self.bearer(raw)))
 
     def test_session_auth_still_reads_asset_list(self):
         """
