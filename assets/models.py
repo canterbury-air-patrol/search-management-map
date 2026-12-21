@@ -46,6 +46,19 @@ class AssetType(models.Model):
         return self.name
 
 
+class AssetTypeCreation(models.Model):
+    """Reserve a user's retry key even if the asset type is later deleted."""
+    owner = models.ForeignKey(get_user_model(), on_delete=models.CASCADE)
+    key_hash = models.CharField(max_length=64)
+    request_hash = models.CharField(max_length=64)
+    asset_type = models.OneToOneField(AssetType, null=True, on_delete=models.SET_NULL)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['owner', 'key_hash'], name='unique_asset_type_creation_per_owner'),
+        ]
+
+
 class Asset(models.Model):
     """
     A specific asset.
