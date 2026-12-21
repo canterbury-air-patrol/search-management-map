@@ -16,7 +16,7 @@ from organization.models import Organization, OrganizationMember
 from organization.models import OrganizationAsset
 from smm.tests import SMMTestUsers
 
-from assets.models import Asset, AssetStatusValue, AssetType, AssetTypeCreation
+from assets.models import Asset, AssetCreation, AssetStatusValue, AssetType, AssetTypeCreation
 from mission.models import Mission, MissionAssetStatusValue
 
 from .models import SCOPE_ALL_ASSETS, SCOPE_ALL_ORGANIZATIONS, SCOPE_GLOBAL, SCOPE_MISSION, SCOPE_ORGANIZATION
@@ -487,6 +487,66 @@ class TokenAdminAssetAPITestCase(TokenAdminBase):
         self.assertEqual(asset.owner, self.smm.user2)
 
 
+class AssetRetryTests(TokenAdminBase):
+    """Exercise asset retries with normalized keys and current authorization."""
+
+    def test_asset_retry_across_formats(self):
+        """The same operation has one asset and one link across form and JSON."""
+        headers = {'HTTP_IDEMPOTENCY_KEY': 'same'}
+        data = {'name': 'Boat', 'asset_type': self.asset_type.pk, 'organization': self.organization.pk}
+        first = self.client.post('/assets/', data, **self.bearer(self.write_token()), **headers)
+        self.assertEqual(first.status_code, 201)
+        post = self.smm.client1.post
+        retry = post('/assets/', {
+            'name': ' Boat ', 'asset_type_id': self.asset_type.pk,
+            'organization_id': self.organization.pk, 'owner_id': self.smm.user1.pk,
+        }, content_type='application/json', **headers)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(retry.json(), first.json())
+        self.assertEqual(post('/assets/types/', {'name': 'Ship'}, **headers).status_code, 201)
+        for change in ({'name': 'New'}, {'organization': ''}, {'asset_type': AssetType.objects.get(name='Ship').pk}):
+            self.assertEqual(post('/assets/', {**data, **change}, **headers).status_code, 409)
+        self.assertEqual(Asset.objects.count(), 1)
+        link = OrganizationAsset.objects.get(asset_id=first.json()['id'])
+        link.removed = timezone.now()
+        link.save(update_fields=['removed'])
+        self.assertEqual(post('/assets/', data, **headers).status_code, 410)
+        OrganizationMember.objects.filter(user=self.smm.user1).update(role='M')
+        self.assertEqual(post('/assets/', data, **headers).status_code, 403)
+
+    def test_independent_assets_and_deletion(self):
+        """Unkeyed posts and other creators remain independent of a deleted asset."""
+        data = {'name': 'Boat', 'asset_type': self.asset_type.pk}
+        post = self.smm.client1.post
+        for key in (' ', 'x' * 256):
+            self.assertEqual(post('/assets/', data, HTTP_IDEMPOTENCY_KEY=key).status_code, 400)
+        headers = {'HTTP_IDEMPOTENCY_KEY': 'boat'}
+        first = post('/assets/', data, **headers)
+        self.assertEqual(first.status_code, 201)
+        asset = Asset.objects.get(pk=first.json()['id'])
+        asset.owner = self.smm.user2
+        asset.save(update_fields=['owner'])
+        self.assertEqual(post('/assets/', data, **headers).status_code, 410)
+        asset.delete()
+        self.assertEqual(post('/assets/', data, **headers).status_code, 410)
+        OrganizationMember.objects.create(organization=self.organization, user=self.smm.user2,
+                                          added_by=self.smm.user1, role='A')
+        self.assertEqual(self.smm.client2.post('/assets/', data, **headers).status_code, 201)
+        for _ in range(2):
+            self.assertEqual(post('/assets/', data).status_code, 201)
+        self.assertEqual(Asset.objects.count(), 3)
+
+    def test_failed_link_releases_key(self):
+        """An interrupted creation must leave the key available for retry."""
+        data = {'name': 'Boat', 'asset_type': self.asset_type.pk, 'organization': self.organization.pk}
+        post = self.smm.client1.post
+        with patch('assets.views.OrganizationAsset.objects.create', side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                post('/assets/', data, HTTP_IDEMPOTENCY_KEY='retry')
+        self.assertFalse(AssetCreation.objects.exists())
+        self.assertEqual(post('/assets/', data, HTTP_IDEMPOTENCY_KEY='retry').status_code, 201)
+
+
 class ConcurrentAssetTypeRetryTests(TransactionTestCase):
     """Exercise the per-owner key constraint across independent transactions."""
 
@@ -512,3 +572,28 @@ class ConcurrentAssetTypeRetryTests(TransactionTestCase):
         self.assertEqual((retry.status_code, first.status_code), (200, 201))
         self.assertEqual(retry.json(), first.json())
         self.assertEqual(AssetType.objects.get(name='Concurrent').pk, first.json()['id'])
+
+    def test_concurrent_asset_retry(self):
+        """Superuser requests contend on the key without a membership lock."""
+        admin = get_user_model().objects.create_superuser('retry-admin')
+        organization = Organization.objects.create(name='Concurrent', creator=admin)
+        asset_type = AssetType.objects.create(name='Boat')
+        data = {'name': 'Concurrent', 'asset_type': asset_type.pk, 'organization': organization.pk}
+        clients = [Client(), Client()]
+        for client in clients:
+            client.force_login(admin)
+        barrier = Barrier(2, timeout=10)
+
+        def submit(client):
+            try:
+                barrier.wait()
+                return client.post('/assets/', data, HTTP_IDEMPOTENCY_KEY='same')
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            retry, first = sorted(pool.map(submit, clients), key=lambda response: response.status_code)
+        self.assertEqual((retry.status_code, first.status_code), (200, 201))
+        self.assertEqual(retry.json(), first.json())
+        self.assertEqual(Asset.objects.get(name='Concurrent').pk, first.json()['id'])
+        self.assertEqual(OrganizationAsset.objects.get(organization=organization).asset_id, first.json()['id'])
