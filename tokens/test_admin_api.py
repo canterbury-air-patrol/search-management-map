@@ -2,13 +2,18 @@
 Tests for token-authenticated admin replacement APIs.
 """
 
-from django.test import Client, TestCase
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from unittest.mock import patch
+
+from django.db import connections
+from django.test import Client, TestCase, TransactionTestCase
 from django.utils import timezone
 
 from organization.models import Organization, OrganizationMember
 from smm.tests import SMMTestUsers
 
-from assets.models import AssetStatusValue, AssetType
+from assets.models import AssetStatusValue, AssetType, AssetTypeCreation
 from mission.models import Mission, MissionAssetStatusValue
 
 from .models import SCOPE_ALL_ASSETS, SCOPE_ALL_ORGANIZATIONS, SCOPE_GLOBAL, SCOPE_MISSION, SCOPE_ORGANIZATION
@@ -222,8 +227,98 @@ class TokenAdminCatalogAPITestCase(TestCase):
     def test_invalid_json_input(self):
         """Malformed bodies and invalid optional fields are client errors."""
         headers = self.bearer(self.write_token())
-        for body in ('{', '[]', {'name': 'Test', 'description': []}, {'name': 'Test', 'inop': 'maybe'}):
+        for body, message in (
+                ('{', 'Invalid JSON'),
+                ('[]', 'Expected a JSON object'),
+                ({'name': 'Test', 'description': []}, 'description must be text without null bytes'),
+                ({'name': 'Test', 'inop': 'maybe'}, 'inop must be a boolean')):
             with self.subTest(body=body):
                 response = self.client.post('/assets/status/values/', body, content_type='application/json', **headers)
                 self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json(), {'error': message})
         self.assertFalse(AssetStatusValue.objects.filter(name='Test').exists())
+
+    def test_deleted_organization_cannot_authorize_creation_or_retry(self):
+        """A retained membership in a deleted organization grants no access."""
+        headers = self.bearer(self.write_token())
+        key = {'HTTP_IDEMPOTENCY_KEY': 'before-deletion'}
+        url = '/assets/types/'
+        data = {'name': 'Before deletion'}
+        self.assertEqual(self.client.post(url, data, **key, **headers).status_code, 201)
+        self.organization.deleted = timezone.now()
+        self.organization.save(update_fields=['deleted'])
+        for client, auth in ((self.client, headers), (self.smm.client1, {})):
+            self.assertEqual(client.post(url, data, **key, **auth).status_code, 403)
+            for path, model in self.catalogs:
+                response = client.post(path, {'name': 'After deletion'}, **auth)
+                self.assertEqual(response.status_code, 403)
+                self.assertFalse(model.objects.filter(name='After deletion').exists())
+
+    def test_asset_type_retry_across_urls(self):
+        """Validated fields and the owner identify retries across formats and URLs."""
+        headers = dict(self.bearer(self.write_token()), HTTP_IDEMPOTENCY_KEY='flight')
+        data = {'name': 'Helicopter', 'description': 'Rotary'}
+        first = self.client.post('/assets/types/', data, **headers)
+        self.assertEqual(first.status_code, 201)
+        retry = self.smm.client1.post('/assets/assettypes/', dict(data, name=' Helicopter '),
+                                      content_type='application/json', HTTP_IDEMPOTENCY_KEY='flight')
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(retry.json(), first.json())
+        changed = self.client.post('/assets/types/', dict(data, description='Changed'), **headers)
+        self.assertEqual(changed.status_code, 409)
+        entry = AssetType.objects.get(name='Helicopter')
+        self.assertEqual(entry.description, 'Rotary')
+        entry.delete()
+        self.assertEqual(self.client.post('/assets/types/', data, **headers).status_code, 410)
+        self.assertFalse(AssetType.objects.filter(name='Helicopter').exists())
+
+    def test_independent_asset_type_requests(self):
+        """Different owners and unkeyed requests can still use the same name."""
+        OrganizationMember.objects.create(organization=self.organization, user=self.smm.user2,
+                                          added_by=self.smm.user1, role='A')
+        data = {'name': 'Shared'}
+        for client in (self.smm.client1, self.smm.client2):
+            response = client.post('/assets/types/', data, HTTP_IDEMPOTENCY_KEY='shared')
+            self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.smm.client1.post('/assets/types/', data).status_code, 201)
+        self.assertEqual(AssetType.objects.filter(name='Shared').count(), 3)
+
+    def test_failed_asset_type_request_releases_key(self):
+        """Invalid requests and rolled-back writes must leave no reservations."""
+        post = self.smm.client1.post
+        url = '/assets/types/'
+        data = {'name': 'Retry'}
+        for key in ('', '  ', 'x' * 256):
+            self.assertEqual(post(url, data, HTTP_IDEMPOTENCY_KEY=key).status_code, 400)
+        with patch.object(AssetType, 'as_object', side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            post(url, data, HTTP_IDEMPOTENCY_KEY='retry')
+        self.assertFalse(AssetTypeCreation.objects.exists())
+        self.assertFalse(AssetType.objects.filter(name='Retry').exists())
+        self.assertEqual(post(url, data, HTTP_IDEMPOTENCY_KEY='retry').status_code, 201)
+
+
+class ConcurrentAssetTypeRetryTests(TransactionTestCase):
+    """Exercise the per-owner key constraint across independent transactions."""
+
+    def test_concurrent_asset_type_retry(self):
+        """Concurrent submissions must return a single asset type."""
+        users = SMMTestUsers()
+        org = Organization.objects.create(name='Concurrent', creator=users.user1)
+        OrganizationMember.objects.create(organization=org, user=users.user1, added_by=users.user1, role='A')
+        barrier = Barrier(2, timeout=10)
+
+        def submit(path):
+            try:
+                client = Client()
+                client.cookies = users.client1.cookies.copy()
+                barrier.wait()
+                return client.post(path, {'name': 'Concurrent'}, HTTP_IDEMPOTENCY_KEY='same')
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = pool.map(submit, ['/assets/types/', '/assets/assettypes/'])
+            retry, first = sorted(responses, key=lambda response: response.status_code)
+        self.assertEqual((retry.status_code, first.status_code), (200, 201))
+        self.assertEqual(retry.json(), first.json())
+        self.assertEqual(AssetType.objects.get(name='Concurrent').pk, first.json()['id'])
