@@ -187,3 +187,16 @@ class AssetStatus(models.Model):
         indexes = [
             models.Index(fields=['asset', '-since']),
         ]
+
+
+class AssetCreation(models.Model):
+    """Keep retry keys with the caller, even for assets created for another owner."""
+    owner = models.ForeignKey(get_user_model(), on_delete=models.CASCADE)
+    key_hash = models.CharField(max_length=64)
+    request_hash = models.CharField(max_length=64)
+    asset = models.OneToOneField(Asset, null=True, on_delete=models.SET_NULL)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['owner', 'key_hash'], name='unique_asset_creation_per_owner'),
+        ]

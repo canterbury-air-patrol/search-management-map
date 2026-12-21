@@ -144,33 +144,43 @@ def _catalog_fields(request, model):
     return fields, None
 
 
-@transaction.atomic
-def _create_asset_type(request, fields):
-    """Reserve the key and create the type in one transaction across both URLs."""
+def reserve_creation(request, fields, model):
+    """Reserve a per-user key in the caller's transaction or identify a retry."""
     key = request.headers.get('Idempotency-Key')
     if key is None:
-        return JsonResponse(AssetType.objects.create(**fields).as_object(), status=201)
+        return None, False, None
     if not key.strip() or len(key) > 255:
-        return JsonResponse({'error': 'Invalid Idempotency-Key'}, status=400)
+        return None, False, JsonResponse({'error': 'Invalid Idempotency-Key'}, status=400)
 
     payload = json.dumps(fields, sort_keys=True)
     request_hash = hashlib.sha256(payload.encode()).hexdigest()
-    creation, reserved = AssetTypeCreation.objects.get_or_create(
+    creation, reserved = model.objects.get_or_create(
         owner=request.user,
         key_hash=hashlib.sha256(key.encode()).hexdigest(),
         defaults={'request_hash': request_hash},
     )
-    if not reserved:
-        if creation.request_hash != request_hash:
-            return JsonResponse({'error': 'Idempotency-Key already used for another request'}, status=409)
+    if creation.request_hash != request_hash:
+        return None, False, JsonResponse({'error': 'Idempotency-Key already used for another request'}, status=409)
+    return creation, not reserved, None
+
+
+@transaction.atomic
+def _create_asset_type(request, fields):
+    """Reserve the key and create the type in one transaction across both URLs."""
+    creation, retry, error = reserve_creation(request, fields, AssetTypeCreation)
+    if error is not None:
+        return error
+    if retry:
         entry = AssetType.objects.filter(pk=creation.asset_type_id).first()
         if entry is None:
             return JsonResponse({'error': 'The original asset type is no longer available'}, status=410)
         return JsonResponse(entry.as_object())
 
-    creation.asset_type = AssetType.objects.create(**fields)
-    creation.save(update_fields=['asset_type'])
-    return JsonResponse(creation.asset_type.as_object(), status=201)
+    entry = AssetType.objects.create(**fields)
+    if creation is not None:
+        creation.asset_type = entry
+        creation.save(update_fields=['asset_type'])
+    return JsonResponse(entry.as_object(), status=201)
 
 
 def create_catalog_entry(request, model):

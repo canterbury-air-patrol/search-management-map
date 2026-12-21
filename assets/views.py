@@ -17,8 +17,9 @@ from .api_permissions import (
     catalog_data,
     create_catalog_entry,
     required_catalog_name,
+    reserve_creation,
 )
-from .models import AssetType, Asset, AssetStatusValue, AssetStatus
+from .models import AssetType, Asset, AssetCreation, AssetStatusValue, AssetStatus
 
 
 def _asset_ids(data):
@@ -72,17 +73,36 @@ def _asset_create_context(request, data):
     }, None
 
 
-def _attach_asset_to_organization(asset, organization, user):
-    """
-    Attach a newly-created asset to an organization, if requested.
-    """
-    if organization is None:
-        return
-    OrganizationAsset.objects.create(
-        organization=organization,
-        asset=asset,
-        added_by=user,
-    )
+def _asset_retry(creation, owner, organization):
+    """Do not return assets transferred away from the original owner or organization."""
+    asset = Asset.objects.filter(pk=creation.asset_id, owner=owner).first()
+    if asset is None or (organization is not None and not OrganizationAsset.objects.filter(
+            asset=asset, organization=organization, removed__isnull=True).exists()):
+        return JsonResponse({'error': 'The original asset is no longer available'}, status=410)
+    return JsonResponse(asset.as_object(status=None))
+
+
+def _create_asset(request, *, name, asset_type, owner, organization):
+    """Reserve a key for the normalized request before inserting either record."""
+    fields = {
+        'name': name,
+        'asset_type': asset_type.pk,
+        'owner': owner.pk,
+        'organization': organization.pk if organization is not None else None,
+    }
+    creation, retry, error = reserve_creation(request, fields, AssetCreation)
+    if error is not None:
+        return error
+    if retry:
+        return _asset_retry(creation, owner, organization)
+
+    asset = Asset.objects.create(name=name, asset_type=asset_type, owner=owner)
+    if organization is not None:
+        OrganizationAsset.objects.create(organization=organization, asset=asset, added_by=request.user)
+    if creation is not None:
+        creation.asset = asset
+        creation.save(update_fields=['asset'])
+    return JsonResponse(asset.as_object(status=None), status=201)
 
 
 @token_auth_allowed
@@ -193,13 +213,7 @@ class AssetsView(View):
             return JsonResponse({'error': 'Organization, asset type or owner not found'}, status=404)
         if error is not None:
             return error
-        asset = Asset.objects.create(
-            name=context['name'],
-            asset_type=context['asset_type'],
-            owner=context['owner'],
-        )
-        _attach_asset_to_organization(asset, context['organization'], request.user)
-        return JsonResponse(asset.as_object(status=None), status=201)
+        return _create_asset(request, **context)
 
 
 @method_decorator(login_required, name='dispatch')

@@ -51,19 +51,21 @@ for a working example):
 | `DJANGO_SUPERUSER_PASSWORD` | Password for that superuser | (unset) |
 | `DJANGO_SUPERUSER_EMAIL` | Email for that superuser | (unset) |
 
-## Retrying asset type creation
+## Retrying asset and asset type creation
 
-Send an optional `Idempotency-Key` header with `POST /assets/types/` or
-`POST /assets/assettypes/`. Choose a nonblank key of at most 255 characters
-for each new creation and reuse it if the response is lost. Both URLs share
-keys for the same authenticated user. Each request requires current catalog
-write access.
+Send an optional `Idempotency-Key` header with `POST /assets/`,
+`POST /assets/types/` or `POST /assets/assettypes/`. Choose a nonblank key
+of at most 255 characters for each creation and reuse it if the response
+is lost. Keys belong to the authenticated caller. The two asset type URLs
+share keys. Asset creation uses a separate set of keys.
 
-The first request returns 201. Repeating the same validated name and
-description returns 200 with the existing asset type. Changing the payload
-returns 409. A retry after the asset type was deleted returns 410.
-Without a key, each successful request creates a new asset type, even when
-the name matches an existing one.
+The first request returns 201. A retry with the same validated fields
+returns 200 with the existing record. For assets, these fields include the
+name, type, owner and optional organization. Each attempt requires current
+write access. Changing the payload returns 409. A retry after deletion,
+ownership transfer or removal of the requested organization link returns
+410. Without a key, each successful request creates a new record, even
+when the name matches an existing one.
 
 ## Deploying
 
