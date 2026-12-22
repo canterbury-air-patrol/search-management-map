@@ -84,9 +84,12 @@ class TokenManagementViewTestCase(TestCase):
         """
         Token creation without a scope_type is refused instead of defaulting to global.
         """
-        response = self.smm.client1.post('/tokens/', data={'name': 'no scope'})
+        with patch.object(APIToken, 'generate') as generate:
+            response = self.smm.client1.post('/tokens/', data={'name': 'no scope'})
 
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['error'], 'scope_type is required')
+        generate.assert_not_called()
         self.assertFalse(APIToken.objects.filter(name='no scope').exists())
 
     def test_create_token_with_mission_scope(self):
