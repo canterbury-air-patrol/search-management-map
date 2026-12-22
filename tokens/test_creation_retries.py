@@ -1,0 +1,136 @@
+"""Retry guarantees for session-authenticated credential creation."""
+
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from unittest.mock import patch
+
+from django.db import connections
+from django.test import Client, TestCase, TransactionTestCase
+
+from smm.tests import SMMTestUsers
+
+from .models import APIToken, TokenCreation
+
+
+DATA = {'name': 'tracker', 'scope_type': 'global'}
+KEY = {'HTTP_IDEMPOTENCY_KEY': 'tracker-1'}
+
+
+class TokenRetryTests(TestCase):
+    """A retry identifies one credential without replaying the secret."""
+
+    def setUp(self):
+        self.smm = SMMTestUsers()
+        self.post = self.smm.client1.post
+
+    def test_matching_retry(self):
+        """A fresh CSRF value and different field order leave the result unchanged."""
+        first = self.post('/tokens/', DATA, **KEY)
+        self.assertEqual(first.status_code, 201)
+        self.assertIn("no-store", first["Cache-Control"])
+        expected = first.json()
+        raw = expected.pop('token')
+        self.assertEqual(APIToken.lookup(raw).pk, expected['id'])
+        reordered = dict(reversed(DATA.items()), csrfmiddlewaretoken='fresh')
+        with patch.object(APIToken, 'generate') as generate:
+            retry = self.post('/tokens/', reordered, **KEY)
+            generate.assert_not_called()
+        self.assertEqual(retry.status_code, 200)
+        self.assertIn('no-store', retry['Cache-Control'])
+        self.assertEqual(retry.json(), expected)
+        self.assertEqual(APIToken.objects.count(), 1)
+
+    def test_equivalent_expiry_offsets(self):
+        """Only a change in the expiry instant should cause a conflict."""
+        first = self.post('/tokens/', dict(DATA, expires='2099-01-01T12:00:00+13:00'), **KEY)
+        self.assertEqual(first.status_code, 201)
+        retry = self.post('/tokens/', dict(DATA, expires='2098-12-31T23:00:00Z'), **KEY)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(retry.json()['id'], first.json()['id'])
+        self.assertNotIn('token', retry.json())
+        changed = self.post('/tokens/', dict(DATA, expires='2098-12-31T23:00:01Z'), **KEY)
+        self.assertEqual(changed.status_code, 409)
+        self.assertEqual(APIToken.objects.count(), 1)
+
+    def test_changed_permissions_conflict(self):
+        """A key cannot be repurposed for another valid payload."""
+        self.post('/tokens/', DATA, **KEY)
+        response = self.post('/tokens/', dict(DATA, can_write='true'), **KEY)
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(APIToken.objects.get().can_write)
+
+    def test_revoked_and_deleted_tokens(self):
+        """A delayed retry cannot replace or reactivate a retired credential."""
+        first = self.post('/tokens/', DATA, **KEY).json()
+        self.post(f"/tokens/{first['id']}/revoke/")
+        retry = self.post('/tokens/', DATA, **KEY)
+        self.assertTrue(retry.json()['revoked'])
+        self.assertNotIn('token', retry.json())
+        APIToken.objects.get().delete()
+        self.assertEqual(self.post('/tokens/', DATA, **KEY).status_code, 410)
+        self.assertFalse(APIToken.objects.exists())
+
+    def test_independent_requests(self):
+        """Other users, new keys and unkeyed requests each issue fresh credentials."""
+        for client in (self.smm.client1, self.smm.client2):
+            response = client.post('/tokens/', DATA, **KEY)
+            self.assertEqual(response.status_code, 201)
+        for headers in ({'HTTP_IDEMPOTENCY_KEY': 'next'}, {}, {}):
+            self.assertEqual(self.post('/tokens/', DATA, **headers).status_code, 201)
+        self.assertEqual(APIToken.objects.count(), 5)
+        self.assertEqual(TokenCreation.objects.count(), 3)
+
+    def test_invalid_requests(self):
+        """Invalid input must leave the key available for correction."""
+        for key in ('', '   ', 'x' * 256):
+            response = self.post('/tokens/', DATA, HTTP_IDEMPOTENCY_KEY=key)
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.post('/tokens/', {}, **KEY).status_code, 400)
+        self.assertFalse(TokenCreation.objects.exists())
+        self.assertFalse(APIToken.objects.exists())
+
+    def test_failed_response_releases_key(self):
+        """A failure after insertion rolls back both database rows."""
+        with patch('tokens.views._token_summary', side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            self.post('/tokens/', DATA, **KEY)
+        self.assertFalse(TokenCreation.objects.exists())
+        self.assertFalse(APIToken.objects.exists())
+        self.assertEqual(self.post('/tokens/', DATA, **KEY).status_code, 201)
+
+
+class ConcurrentTokenRetryTests(TransactionTestCase):
+    """Exercise the uniqueness constraint across independent transactions."""
+
+    def _submit_pair(self, left, right):
+        cookies = SMMTestUsers().client1.cookies
+        barrier = Barrier(2, timeout=10)
+
+        def submit(data):
+            try:
+                client = Client()
+                client.cookies = cookies.copy()
+                barrier.wait()
+                return client.post('/tokens/', data, **KEY)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            return list(pool.map(submit, (left, right)))
+
+    def test_concurrent_retry(self):
+        """Only one of two competing requests receives the raw secret."""
+        retry, first = sorted(self._submit_pair(DATA, DATA), key=lambda r: r.status_code)
+        self.assertEqual((retry.status_code, first.status_code), (200, 201))
+        expected = first.json()
+        self.assertEqual(APIToken.lookup(expected.pop('token')), APIToken.objects.get())
+        self.assertEqual(retry.json(), expected)
+
+    def test_concurrent_conflict(self):
+        """Only the winning request determines the credential's permissions."""
+        read, write = self._submit_pair(DATA, dict(DATA, can_write='true'))
+        self.assertCountEqual([read.status_code, write.status_code], [201, 409])
+        first, conflict = (read, write) if read.status_code == 201 else (write, read)
+        self.assertNotIn('token', conflict.json())
+        token = APIToken.objects.get()
+        self.assertEqual(APIToken.lookup(first.json()['token']), token)
+        self.assertEqual(token.can_write, write.status_code == 201)

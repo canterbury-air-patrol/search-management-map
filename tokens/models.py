@@ -157,3 +157,16 @@ class APIToken(models.Model):
 
     def __str__(self):
         return f'{self.name} ({self.prefix})'
+
+
+class TokenCreation(models.Model):
+    """Keep a reservation even if the original token is revoked or deleted."""
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    key_hash = models.CharField(max_length=64)
+    request_hash = models.CharField(max_length=64)
+    token = models.OneToOneField(APIToken, null=True, on_delete=models.SET_NULL)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['owner', 'key_hash'], name='unique_token_creation_per_owner'),
+        ]

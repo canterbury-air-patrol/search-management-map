@@ -2,10 +2,15 @@
 Views for self-service API token management.
 """
 
+import hashlib
+import json
+from datetime import UTC
+
 from django.contrib.auth.decorators import login_required
 from django.db import connection, transaction
 from django.http import HttpResponseForbidden, HttpResponseNotAllowed, JsonResponse
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_POST
 
@@ -16,6 +21,7 @@ from organization.models import Organization
 from .helpers import get_api_token
 from .models import (
     APIToken,
+    TokenCreation,
     SCOPE_ALLOWED_RESOURCES,
     SCOPE_CHOICES,
     SCOPE_REQUIRED_RESOURCES,
@@ -211,28 +217,54 @@ def _validated_token_data(request):
 
 @transaction.atomic
 def _create_token(request):
-    """
-    Create an API token for the current session user.
+    """Commit the optional retry reservation and its new credential together."""
+    retry_key = request.headers.get('Idempotency-Key')
+    if retry_key is not None and (not retry_key.strip() or len(retry_key) > 255):
+        return _bad_request('Invalid Idempotency-Key')
 
-    The caller must choose a scope_type: tokens never default to global.
-    """
     token_data, error = _validated_token_data(request)
     if error is not None:
         return error
 
+    creation = None
+    if retry_key is not None:
+        # The unique owner/key pair serializes concurrent requests. Hash only
+        # validated fields so CSRF tokens and form field order do not matter.
+        fingerprint = token_data.copy()
+        if token_data['expires'] is not None:
+            fingerprint['expires'] = token_data['expires'].astimezone(UTC).isoformat()
+        payload = json.dumps(fingerprint, sort_keys=True)
+        request_hash = hashlib.sha256(payload.encode()).hexdigest()
+        creation, reserved = TokenCreation.objects.get_or_create(
+            owner=request.user,
+            key_hash=hashlib.sha256(retry_key.encode()).hexdigest(),
+            defaults={'request_hash': request_hash},
+        )
+        if not reserved:
+            return _retry_response(creation, request_hash)
+
     raw, prefix, key = APIToken.generate()
-    token = APIToken.objects.create(
-        key=key,
-        prefix=prefix,
-        owner=request.user,
-        **token_data,
-    )
+    token = APIToken.objects.create(key=key, prefix=prefix, owner=request.user, **token_data)
+    if creation is not None:
+        creation.token = token
+        creation.save(update_fields=['token'])
     data = _token_summary(token)
     data['token'] = raw
     return JsonResponse(data, status=201)
 
 
+def _retry_response(creation, request_hash):
+    """Only the initial response can disclose the raw secret."""
+    if creation.request_hash != request_hash:
+        return JsonResponse({'error': 'Idempotency-Key already used for another request'}, status=409)
+    token = APIToken.objects.filter(pk=creation.token_id, owner_id=creation.owner_id).first()
+    if token is None:
+        return JsonResponse({'error': 'The original token is no longer available'}, status=410)
+    return JsonResponse(_token_summary(token))
+
+
 @login_required
+@never_cache
 def token_list(request):
     """
     List or create API tokens for the current session user.
