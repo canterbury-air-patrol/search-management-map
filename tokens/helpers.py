@@ -117,18 +117,20 @@ def _mission_belongs_to_organization(mission, organization_id):
     ).exists()
 
 
+def _active_asset_links(organization_id):
+    """An unqualified all-organizations scope accepts links to any active organization."""
+    from organization.models import OrganizationAsset  # pylint: disable=import-outside-toplevel
+    links = OrganizationAsset.objects.filter(removed__isnull=True, organization__deleted__isnull=True)
+    if organization_id is not None:
+        links = links.filter(organization_id=organization_id)
+    return links
+
+
 def _asset_belongs_to_organization(asset, organization_id):
-    """
-    Return whether an asset is linked to an organization.
-    """
+    """Check a specific organization without widening an absent qualifier."""
     if asset is None or organization_id is None:
         return False
-    from organization.models import OrganizationAsset  # pylint: disable=import-outside-toplevel
-    return OrganizationAsset.objects.filter(
-        asset=asset,
-        organization_id=organization_id,
-        removed__isnull=True,
-    ).exists()
+    return _active_asset_links(organization_id).filter(asset=asset).exists()
 
 
 def check_token_scope(request, *, organization=None, mission=None, asset=None):
@@ -161,7 +163,7 @@ def check_token_scope(request, *, organization=None, mission=None, asset=None):
         if mission is not None:
             return True
         if asset is not None:
-            return True
+            return _active_asset_links(None).filter(asset=asset).exists()
         return False
 
     if scope == SCOPE_ORGANIZATION:
@@ -271,5 +273,36 @@ def token_forbidden_response(
     if not write and not admin and not token_allows_read(request):
         return HttpResponseForbidden()
     if write and not token_allows_write(request):
+        return HttpResponseForbidden()
+    return None
+
+
+def asset_list_forbidden_response(request):
+    """Only scopes that can identify assets may enumerate the collection."""
+    token = get_api_token(request)
+    if token is not None and token.scope_type not in (
+            SCOPE_GLOBAL, SCOPE_ALL_ORGANIZATIONS, SCOPE_ORGANIZATION, SCOPE_ALL_ASSETS, SCOPE_ASSET):
+        return HttpResponseForbidden()
+    return None
+
+
+def restrict_assets_to_token_scope(request, queryset):
+    """Intersect assets already visible to the owner with the token's active links."""
+    token = get_api_token(request)
+    if token is None:
+        return queryset
+    if token.scope_type == SCOPE_ASSET:
+        return queryset.filter(pk=token.asset_id)
+    if token.organization_id is None and token.scope_type != SCOPE_ALL_ORGANIZATIONS:
+        return queryset
+
+    links = _active_asset_links(token.organization_id)
+    return queryset.filter(pk__in=links.values('asset_id'))
+
+
+def organization_list_forbidden_response(request):
+    """Asset and mission scopes cannot enumerate organizations."""
+    token = get_api_token(request)
+    if token is not None and token.scope_type not in (SCOPE_GLOBAL, SCOPE_ALL_ORGANIZATIONS, SCOPE_ORGANIZATION):
         return HttpResponseForbidden()
     return None

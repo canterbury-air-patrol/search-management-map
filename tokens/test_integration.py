@@ -11,7 +11,7 @@ from mission.tests import MissionFunctions
 from smm.tests import SMMTestUsers
 from timeline.models import TimeLineEntry
 
-from .models import SCOPE_ALL_ASSETS, SCOPE_ALL_MISSIONS, SCOPE_ASSET, SCOPE_MISSION
+from .models import SCOPE_ALL_ASSETS, SCOPE_ALL_MISSIONS, SCOPE_ASSET, SCOPE_GLOBAL, SCOPE_MISSION
 from .test_helpers import create_api_token
 
 
@@ -47,6 +47,16 @@ class TokenProtectedViewTestCase(TestCase):
             HTTP_ACCEPT='application/json',
             **self.bearer(raw),
         )
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_valid_global_token_reads_asset_list(self):
+        """
+        A valid global token can read a protected non-mission endpoint.
+        """
+        raw, _token = create_api_token(self.smm.user1, scope_type=SCOPE_GLOBAL)
+
+        response = self.client.get('/assets/', **self.bearer(raw))
 
         self.assertEqual(response.status_code, 200)
 

@@ -681,10 +681,7 @@ class MissionUserAssetsView(View):
         user_mission_ids = MissionUser.objects.filter(
             user=request.user,
         ).values_list('mission_id', flat=True)
-        org_ids = OrganizationMember.objects.filter(
-            user=request.user,
-            removed__isnull=True,
-        ).values_list('organization_id', flat=True)
+        org_ids = OrganizationMember.user_current(request.user).values_list('organization_id', flat=True)
         organization_mission_ids = MissionOrganization.objects.filter(
             organization_id__in=org_ids,
             removed__isnull=True,
