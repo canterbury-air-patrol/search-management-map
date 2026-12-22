@@ -59,20 +59,9 @@ class TokenAuthMiddlewareTestCase(TestCase):
         self.assertEqual(request.user, self.user)
         self.assertEqual(request.api_token, token)
 
-    def test_invalid_token_sets_invalid_sentinel(self):
+    def assert_token_rejected(self, request):
         """
-        Invalid tokens are rejected instead of falling through as anonymous.
-        """
-        response, called, request = self.rejected_token_request('invalid')
-
-        self.assertEqual(response.status_code, 401)
-        self.assertFalse(called)
-        self.assertIsNone(getattr(request, 'api_token'))
-        self.assertTrue(getattr(request, '_invalid_token'))
-
-    def rejected_token_request(self, raw):
-        """
-        Run middleware with a raw token expected to be rejected.
+        Rejected credentials must trigger a challenge before the view runs.
         """
         called = False
 
@@ -81,11 +70,26 @@ class TokenAuthMiddlewareTestCase(TestCase):
             called = True
             return _request
 
-        request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
-
         response = TokenAuthMiddleware(get_response)(request)
 
-        return response, called, request
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response['WWW-Authenticate'], 'Bearer')
+        self.assertFalse(called)
+        self.assertIsNone(getattr(request, 'api_token'))
+        self.assertTrue(getattr(request, '_invalid_token'))
+
+    def test_invalid_and_empty_credentials_are_rejected(self):
+        """
+        Every supported transport rejects invalid and explicitly empty credentials.
+        """
+        path = '/mission/1/details/'
+        for raw in ('invalid', ''):
+            with self.subTest(transport='Bearer', raw=raw):
+                self.assert_token_rejected(self.factory.get(path, HTTP_AUTHORIZATION=f'Bearer {raw}'))
+            with self.subTest(transport='X-API-Key', raw=raw):
+                self.assert_token_rejected(self.factory.get(path, HTTP_X_API_KEY=raw))
+            with self.subTest(transport='query', raw=raw):
+                self.assert_token_rejected(self.factory.get(path, {'token': raw}))
 
     def test_revoked_token_sets_invalid_sentinel(self):
         """
@@ -93,12 +97,8 @@ class TokenAuthMiddlewareTestCase(TestCase):
         """
         raw, _token = create_api_token(self.user, revoked=True)
 
-        response, called, request = self.rejected_token_request(raw)
-
-        self.assertEqual(response.status_code, 401)
-        self.assertFalse(called)
-        self.assertIsNone(getattr(request, 'api_token'))
-        self.assertTrue(getattr(request, '_invalid_token'))
+        request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
+        self.assert_token_rejected(request)
 
     def test_expired_token_sets_invalid_sentinel(self):
         """
@@ -109,12 +109,19 @@ class TokenAuthMiddlewareTestCase(TestCase):
             expires=timezone.now() - timedelta(seconds=1),
         )
 
-        response, called, request = self.rejected_token_request(raw)
+        request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
+        self.assert_token_rejected(request)
 
-        self.assertEqual(response.status_code, 401)
-        self.assertFalse(called)
-        self.assertIsNone(getattr(request, 'api_token'))
-        self.assertTrue(getattr(request, '_invalid_token'))
+    def test_inactive_owner_token_sets_invalid_sentinel(self):
+        """
+        Tokens owned by inactive users are rejected.
+        """
+        raw, _token = create_api_token(self.user)
+        self.user.is_active = False
+        self.user.save(update_fields=['is_active'])
+
+        request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
+        self.assert_token_rejected(request)
 
     def test_missing_token_leaves_request_without_token(self):
         """

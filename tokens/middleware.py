@@ -25,6 +25,15 @@ QUERY_STRING_TOKEN_URL_NAMES = frozenset((
 ))
 
 
+def token_unauthorized_response():
+    """
+    Return a Bearer challenge for rejected API token credentials.
+    """
+    response = HttpResponse(status=401)
+    response['WWW-Authenticate'] = 'Bearer'
+    return response
+
+
 class TokenAuthMiddleware:  # pylint: disable=too-few-public-methods
     """
     Authenticate API tokens only for views that check their permissions.
@@ -41,7 +50,7 @@ class TokenAuthMiddleware:  # pylint: disable=too-few-public-methods
         token = APIToken.lookup(raw_token)
         if token is None:
             request._invalid_token = True
-            return HttpResponse(status=401)
+            return token_unauthorized_response()
 
         if not self._allowed(request, token, from_query):
             return HttpResponseForbidden()
