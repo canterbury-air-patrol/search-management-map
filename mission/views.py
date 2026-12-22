@@ -33,6 +33,7 @@ from tokens.helpers import cross_mission_read, restrict_to_token_organization, t
 
 from .models import Mission, MissionExternalReference, MissionUser, MissionAsset, MissionAssetType, MissionOrganization, MissionAssetStatus, MissionAssetStatusValue, AssetCommand
 from .forms import AssetCommandForm, MissionForm, MissionUserForm, MissionAssetForm, MissionOrganizationForm
+from .decorators import mission_asset_status_access
 from .decorators import get_user_from_id, mission_admin_required, mission_can_add_organization, mission_can_add_user, mission_is_member, mission_is_admin, mission_open_required
 
 
@@ -737,12 +738,10 @@ class MissionAssetView(View):
 
 
 @method_decorator(login_required, name="dispatch")
-@method_decorator(mission_is_member, name="dispatch")
-@method_decorator(asset_is_operator, name="post")
+@method_decorator(mission_asset_status_access, name="dispatch")
 class MissionAssetStatusView(View):
-    """
-    View the asset status in this mission
-    """
+    """View or update the status of an active mission assignment."""
+
     def as_json(self, request, mission_asset):
         """
         Return the current status as json
@@ -755,27 +754,19 @@ class MissionAssetStatusView(View):
         }
         return JsonResponse(data)
 
-    def get(self, request, mission_user, asset_id):
-        """
-        Get the current asset status
-        """
-        asset = get_object_or_404(Asset, pk=asset_id)
-        mission_asset = get_object_or_404(MissionAsset, mission=mission_user.mission, asset=asset, removed__isnull=True)
+    def get(self, request, mission_asset):
+        """Get the current asset status."""
         if "application/json" in request.META.get('HTTP_ACCEPT', ''):
             return self.as_json(request, mission_asset)
         return render(request, "mission_asset_status.html", {'mission_asset': mission_asset})
 
-    @mission_open_required
-    def post(self, request, mission_user, asset):
-        """
-        Allow setting/updating the asset status
-        """
-        mission_asset = get_object_or_404(MissionAsset, mission=mission_user.mission, asset=asset, removed__isnull=True)
+    def post(self, request, mission_asset):
+        """Set the status for this assignment."""
         value_id = request.POST.get('value_id')
         notes = request.POST.get('notes')
         status_value = get_object_or_404(MissionAssetStatusValue, pk=value_id)
         asset_status = MissionAssetStatus.objects.create(mission_asset=mission_asset, status=status_value, notes=notes)
-        timeline_record_mission_asset_status(mission_user.mission, user=request.user, asset=asset, status=status_value)
+        timeline_record_mission_asset_status(mission_asset.mission, user=request.user, asset=mission_asset.asset, status=status_value)
         return JsonResponse({'status': asset_status.as_object()})
 
 
