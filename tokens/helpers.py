@@ -138,6 +138,13 @@ def check_token_scope(request, *, organization=None, mission=None, asset=None):
 
     Session-authenticated requests have no API token, so existing decorators
     keep controlling access and this helper returns True.
+
+    This only narrows what request.user's own membership/ownership already
+    permits - it never grants access on its own, because a token's scope is
+    fully user-selectable at creation time. Callers must always pair this
+    (directly, or via token_forbidden_response) with a real permission check
+    keyed on request.user - never treat "in scope" as sufficient
+    authorization by itself.
     """
     token = get_api_token(request)
     if token is None:
@@ -250,6 +257,12 @@ def token_forbidden_response(
     # pylint: disable=too-many-arguments
     """
     Return 403 if the request token lacks scope or permission; otherwise None.
+
+    Like check_token_scope, this only narrows what request.user's own
+    membership/ownership already permits - it is not itself sufficient
+    authorization. Every call site must also independently verify
+    request.user's real access to the resource (mission_user_get,
+    organization_member_get, Asset.objects.filter(owner=request.user), etc.).
     """
     if not check_token_scope(request, organization=organization, mission=mission, asset=asset):
         return HttpResponseForbidden()
