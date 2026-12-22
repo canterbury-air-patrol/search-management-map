@@ -10,6 +10,7 @@ from django.test import Client, TestCase, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from assets.tests import AssetsHelpers
 from mission.tests import MissionFunctions
 from organization.models import Organization
 from smm.tests import SMMTestUsers
@@ -105,33 +106,45 @@ class TokenManagementViewTestCase(TestCase):
 
     def test_invalid_creation_fields(self):
         """Reject invalid inputs before generating a credential or writing a row."""
+        organization = Organization.objects.create(name='org', creator=self.smm.user1)
+        asset = AssetsHelpers(self.smm).create_asset()
+        mission_id = self.mission.mission_pk
         cases = (
-            {'name': '   '},
-            {'name': 'x' * 256},
-            {'scope_type': 'unknown'},
-            {'scope_type': SCOPE_ORGANIZATION},
-            {'scope_type': SCOPE_ASSET},
-            {'scope_type': SCOPE_MISSION},
-            {'scope_type': SCOPE_MISSION, 'mission_id': 'abc'},
-            {'scope_type': SCOPE_MISSION, 'mission_id': '999999'},
-            {'mission_id': self.mission.mission_pk},
-            {'can_admin': 'true'},
-            {'can_read': 'maybe'},
-            {'can_write': 'invalid'},
-            {'can_admin': 'invalid', 'can_write': 'true'},
-            {'scope_type': SCOPE_MISSION, 'mission_id': '9' * 25},
-            {'scope_type': SCOPE_MISSION, 'mission_id': '9' * 5000},
-            {'expires': 'invalid'},
-            {'expires': '2099-02-30T12:00:00Z'},
-            {'expires': (timezone.now() - timedelta(minutes=1)).isoformat()},
+            ({'name': '   '}, 'name must be between 1 and 255 characters'),
+            ({'name': 'x' * 256}, 'name must be between 1 and 255 characters'),
+            ({'scope_type': 'unknown'}, 'scope_type is not valid'),
+            ({'scope_type': SCOPE_ORGANIZATION}, 'organization_id is required for org scope'),
+            ({'scope_type': SCOPE_ASSET}, 'asset_id is required for asset scope'),
+            ({'scope_type': SCOPE_MISSION}, 'mission_id is required for mission scope'),
+            ({'scope_type': SCOPE_MISSION, 'mission_id': 'abc'}, 'mission_id must be a valid id'),
+            ({'scope_type': SCOPE_MISSION, 'mission_id': '999999'}, 'mission_id does not exist'),
+            ({'scope_type': SCOPE_MISSION, 'mission_id': '9' * 25}, 'mission_id must be a valid id'),
+            ({'scope_type': SCOPE_MISSION, 'mission_id': '9' * 5000}, 'mission_id must be a valid id'),
+            ({'mission_id': mission_id}, 'mission_id is not valid for global scope'),
+            (
+                {'scope_type': SCOPE_MISSION, 'mission_id': mission_id, 'organization_id': organization.pk},
+                'organization_id is not valid for mission scope',
+            ),
+            (
+                {'scope_type': SCOPE_ASSET, 'asset_id': asset.pk, 'mission_id': mission_id},
+                'mission_id is not valid for asset scope',
+            ),
+            ({'can_admin': 'true'}, 'can_admin requires can_write'),
+            ({'can_admin': 'true', 'can_write': 'false'}, 'can_admin requires can_write'),
+            ({'can_read': 'maybe'}, 'can_read must be a boolean'),
+            ({'can_write': 'invalid'}, 'can_write must be a boolean'),
+            ({'can_admin': 'invalid', 'can_write': 'true'}, 'can_admin must be a boolean'),
+            ({'expires': 'invalid'}, 'expires must be an ISO 8601 datetime'),
+            ({'expires': '2099-02-30T12:00:00Z'}, 'expires must be an ISO 8601 datetime'),
+            ({'expires': (timezone.now() - timedelta(minutes=1)).isoformat()}, 'expires must be in the future'),
         )
         count = APIToken.objects.count()
-        for fields in cases:
+        for fields, expected_error in cases:
             with self.subTest(fields=fields), patch.object(APIToken, 'generate') as generate:
                 data = {'name': 'test token', 'scope_type': SCOPE_GLOBAL, **fields}
                 response = self.smm.client1.post('/tokens/', data=data)
                 self.assertEqual(response.status_code, 400)
-                self.assertIn('error', response.json())
+                self.assertEqual(response.json()['error'], expected_error)
                 generate.assert_not_called()
                 self.assertEqual(APIToken.objects.count(), count)
 
