@@ -34,7 +34,7 @@ from organization.decorators import asset_id_in_get_post, asset_is_operator
 from data.decorators import data_get_mission_id
 from data.models import GeoTimeLabel
 from data.view_helpers import to_kml, to_geojson
-from mission.models import MissionAsset, AssetCommand, MissionOrganization
+from mission.models import MissionAsset, AssetCommand
 from mission.decorators import mission_is_member, mission_is_member_open, mission_asset_get_mission, mission_asset_get, mission_user_get, mission_closed_response
 from mission.helpers import user_can_command_asset
 from timeline.helpers import timeline_record_search_finished
@@ -42,7 +42,7 @@ from tokens.helpers import (
     cross_mission_token_forbidden_response,
     token_auth_allowed,
     check_token_scope,
-    get_api_token,
+    restrict_to_token_organization,
     token_allows_read,
     token_allows_write,
     token_request_requires_write,
@@ -334,12 +334,7 @@ def _user_searches(request, search_class, current_only, *, started, finished):
     searches = search_class.all_current_user(
         request.user, current_only=current_only, started=started, finished=finished,
     )
-    token = get_api_token(request)
-    if token is not None and token.organization_id is not None:
-        missions = MissionOrganization.objects.filter(
-            organization_id=token.organization_id, removed__isnull=True,
-        ).values('mission_id')
-        searches = searches.filter(mission_id__in=missions)
+    searches = restrict_to_token_organization(request, searches)
     return to_geojson(search_class, searches)
 
 

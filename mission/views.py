@@ -29,7 +29,7 @@ from timeline.helpers import can_change_timeline_entry, timeline_record_create, 
     timeline_record_mission_organization_add, timeline_record_mission_organization_update, \
     timeline_record_mission_user_add, timeline_record_mission_user_update, \
     timeline_record_mission_asset_add, timeline_record_mission_asset_remove, timeline_record_mission_asset_status
-from tokens.helpers import token_auth_allowed
+from tokens.helpers import cross_mission_read, restrict_to_token_organization, token_auth_allowed
 
 from .models import Mission, MissionExternalReference, MissionUser, MissionAsset, MissionAssetType, MissionOrganization, MissionAssetStatus, MissionAssetStatusValue, AssetCommand
 from .forms import AssetCommandForm, MissionForm, MissionUserForm, MissionAssetForm, MissionOrganizationForm
@@ -667,11 +667,13 @@ class MissionAssetsView(View):
         return HttpResponseNotFound()
 
 
-@method_decorator(login_required, name="dispatch")
+@method_decorator(cross_mission_read, name="dispatch")
 class MissionUserAssetsView(View):
     """
     Read-only asset metadata for aggregate mission maps.
     """
+    http_method_names = ['get', 'head', 'options']
+
     def get(self, request, current_only):
         """
         Return assets from all missions visible to the current user.
@@ -690,6 +692,7 @@ class MissionUserAssetsView(View):
         mission_filter = Q(mission_id__in=user_mission_ids)
         mission_filter |= Q(mission_id__in=organization_mission_ids)
         assets = MissionAsset.objects.filter(mission_filter).distinct()
+        assets = restrict_to_token_organization(request, assets)
         if current_only:
             assets = assets.filter(mission__closed__isnull=True)
         if not _query_param_true(request, 'include_removed'):

@@ -21,6 +21,8 @@ class TokenDataAggregateScopeTestCase(TestCase):
     """
     Tests for token access to cross-mission data endpoints.
     """
+    asset_urls = ('/mission/all/assets/', '/mission/current/assets/')
+
     def setUp(self):
         self.smm = SMMTestUsers()
         self.missions = MissionFunctions(self.smm)
@@ -59,9 +61,41 @@ class TokenDataAggregateScopeTestCase(TestCase):
             (SCOPE_ORGANIZATION, {'organization_id': self.org.org_id}),
         ):
             raw, _ = create_api_token(self.smm.user1, scope_type=scope, **fields)
-            for url in self.aggregate_urls():
+            for url in (*self.aggregate_urls(), *self.asset_urls):
                 with self.subTest(scope=scope, url=url):
                     self.assertEqual(self.client.get(url, **self.bearer(raw)).status_code, 403)
+
+    def test_asset_metadata_requires_active_organization_link(self):
+        """Direct mission membership must not override a revoked organization link."""
+        self.mission.add_asset(self.asset)
+        self.other_mission.add_organization(OrganizationFunctions(self.smm).create_organization('other'))
+        other_asset = self.assets.create_asset(name='other asset')
+        self.other_mission.add_asset(other_asset)
+        raw, _ = create_api_token(self.smm.user1, scope_type=SCOPE_ALL_MISSIONS, organization_id=self.org.org_id)
+        headers = self.bearer(raw)
+        self.client.force_login(self.smm.user1)
+        for url in self.asset_urls:
+            with self.subTest(url=url):
+                assets = self.client.get(url, **headers).json()['assets']
+                self.assertEqual([asset['id'] for asset in assets], [self.asset.pk])
+
+        MissionOrganization.objects.filter(organization_id=self.org.org_id).update(removed=timezone.now())
+        for url in self.asset_urls:
+            with self.subTest(url=url, removed=True):
+                self.assertEqual(self.client.get(url, **headers).json()['assets'], [])
+                assets = self.client.get(url).json()['assets']
+                self.assertCountEqual([asset['id'] for asset in assets], [self.asset.pk, other_asset.pk])
+
+    def test_asset_metadata_method_permissions(self):
+        """HEAD and OPTIONS require the same aggregate read access as GET."""
+        allowed, _ = create_api_token(self.smm.user1, scope_type=SCOPE_ALL_MISSIONS)
+        restricted, _ = create_api_token(self.smm.user1, scope_type=SCOPE_MISSION, mission=self.mission.get_object())
+        for url in self.asset_urls:
+            for method in (self.client.get, self.client.head, self.client.options):
+                with self.subTest(url=url, method=method.__name__):
+                    self.assertEqual(method(url).status_code, 302)
+                    self.assertEqual(method(url, **self.bearer(allowed)).status_code, 200)
+                    self.assertEqual(method(url, **self.bearer(restricted)).status_code, 403)
 
     def add_data(self, mission, longitude):
         """Use the same asset and user in each mission so latest must filter before deduplication."""
