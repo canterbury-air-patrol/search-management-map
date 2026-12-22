@@ -51,6 +51,14 @@ for a working example):
 | `DJANGO_SUPERUSER_PASSWORD` | Password for that superuser | (unset) |
 | `DJANGO_SUPERUSER_EMAIL` | Email for that superuser | (unset) |
 
+## API token activity
+
+Sign in with a session and use `GET /tokens/` to see your tokens. The
+`last_used` field is an ISO 8601 timestamp, or `null` if no use has been
+recorded. It updates at most once per minute when the middleware authenticates
+a request. A request counts even if the view later denies access to a specific
+resource. Requests rejected by the middleware leave the timestamp unchanged.
+
 ## Retrying asset and asset type creation
 
 Send an optional `Idempotency-Key` header with `POST /assets/`,
