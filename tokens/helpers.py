@@ -6,7 +6,9 @@ from functools import wraps
 
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponseForbidden
+from django.shortcuts import get_object_or_404
 
+from assets.models import Asset
 from mission.models import MissionOrganization
 
 from .models import (
@@ -306,3 +308,19 @@ def organization_list_forbidden_response(request):
     if token is not None and token.scope_type not in (SCOPE_GLOBAL, SCOPE_ALL_ORGANIZATIONS, SCOPE_ORGANIZATION):
         return HttpResponseForbidden()
     return None
+
+
+def mission_asset_status_forbidden_response(request, mission, asset_id, *, write):
+    """Check scope before an assignment lookup can disclose whether the link exists."""
+    token = get_api_token(request)
+    if token is None:
+        return None
+    if token.scope_type not in (SCOPE_ASSET, SCOPE_ALL_ASSETS):
+        forbidden = token_forbidden_response(request, mission=mission, write=write)
+        if forbidden is not None:
+            return forbidden
+        # Organization writes also require an active organization link for the asset.
+        if not write or token.scope_type not in (SCOPE_ORGANIZATION, SCOPE_ALL_ORGANIZATIONS):
+            return None
+    asset = get_object_or_404(Asset, pk=asset_id)
+    return token_forbidden_response(request, asset=asset, write=write)

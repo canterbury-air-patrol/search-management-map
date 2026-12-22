@@ -5,8 +5,10 @@ Integration tests for token-authenticated protected views.
 from django.test import Client, TestCase
 from django.utils import timezone
 
+from assets.models import AssetStatusValue
 from assets.tests import AssetsHelpers
 from organization.tests import OrganizationFunctions
+from mission.models import MissionAsset, MissionAssetStatus, MissionAssetStatusValue
 from mission.tests import MissionFunctions
 from smm.tests import SMMTestUsers
 from timeline.models import TimeLineEntry
@@ -16,11 +18,13 @@ from .test_helpers import create_api_token
 
 
 class TokenProtectedViewTestCase(TestCase):
+    # pylint: disable=too-many-public-methods
     """
     Tests for token scope and permission checks in protected views.
     """
     def setUp(self):
         self.smm = SMMTestUsers()
+        self.assets = AssetsHelpers(self.smm)
         self.missions = MissionFunctions(self.smm)
         self.mission = self.missions.create_mission('token mission')
         self.other_mission = self.missions.create_mission('other token mission')
@@ -157,6 +161,46 @@ class TokenProtectedViewTestCase(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(TimeLineEntry.objects.count(), timeline_count)
 
+    def test_asset_scoped_token_writes_and_reads_asset_status(self):
+        """
+        A write-scoped asset token can set a status and then read it back.
+        """
+        asset = self.assets.create_asset(owner=self.smm.user1)
+        status_value = AssetStatusValue.objects.create(name='On Scene')
+        raw, _token = create_api_token(
+            self.smm.user1,
+            scope_type=SCOPE_ASSET,
+            asset=asset,
+            can_write=True,
+        )
+
+        post_response = self.client.post(
+            f'/assets/{asset.pk}/status/',
+            data={'value_id': status_value.pk},
+            **self.bearer(raw),
+        )
+        self.assertEqual(post_response.status_code, 200)
+
+        get_response = self.client.get(f'/assets/{asset.pk}/status/', **self.bearer(raw))
+        self.assertEqual(get_response.status_code, 200)
+        self.assertEqual(get_response.json()['status'], 'On Scene')
+
+    def test_asset_scoped_token_rejects_status_read_for_other_asset(self):
+        """
+        An asset-scoped token cannot read status for an asset outside its scope.
+        """
+        asset = self.assets.create_asset(owner=self.smm.user1)
+        other_asset = self.assets.create_asset(name='other asset', owner=self.smm.user1)
+        raw, _token = create_api_token(
+            self.smm.user1,
+            scope_type=SCOPE_ASSET,
+            asset=asset,
+        )
+
+        response = self.client.get(f'/assets/{other_asset.pk}/status/', **self.bearer(raw))
+
+        self.assertEqual(response.status_code, 403)
+
     def test_invalid_expired_and_revoked_tokens_return_401(self):
         """
         All token sources reject unusable credentials even with a valid session.
@@ -280,6 +324,37 @@ class TokenProtectedViewTestCase(TestCase):
             with self.subTest(method=method, url=url):
                 response = getattr(self.client, method)(url, **self.bearer(raw))
                 self.assertEqual(response.status_code, 404)
+
+    def test_assignment_status_scopes(self):
+        """A token may target the mission or the asset of an active assignment."""
+        asset = self.assets.create_asset(owner=self.smm.user1)
+        other = self.assets.create_asset(name='Other', owner=self.smm.user1)
+        mission = self.mission.get_object()
+        assignment = MissionAsset.objects.create(mission=mission, asset=asset, creator=self.smm.user1)
+        value = MissionAssetStatusValue.objects.create(name='Searching')
+        url = f'/mission/{mission.pk}/assets/{asset.pk}/status/'
+        cases = (
+            (SCOPE_ASSET, {'asset': other}, True, 403),
+            (SCOPE_MISSION, {'mission': self.other_mission.get_object()}, True, 403),
+            (SCOPE_ASSET, {'asset': asset}, False, 403),
+            (SCOPE_MISSION, {'mission': mission}, True, 200),
+            (SCOPE_ASSET, {'asset': asset}, True, 200),
+        )
+        for scope, resource, write, expected in cases:
+            with self.subTest(scope=scope, resource=resource, write=write):
+                raw, _token = create_api_token(self.smm.user1, scope_type=scope, can_write=write, **resource)
+                response = self.client.post(url, {'value_id': value.pk}, **self.bearer(raw))
+                self.assertEqual(response.status_code, expected)
+                if expected == 200:
+                    response = self.client.get(url, HTTP_ACCEPT='application/json', **self.bearer(raw))
+                    self.assertEqual(response.status_code, 200)
+        self.assertEqual(MissionAssetStatus.objects.filter(mission_asset=assignment).count(), 2)
+        assignment.removed = timezone.now()
+        assignment.save(update_fields=['removed'])
+        raw, _ = create_api_token(self.smm.user1, scope_type=SCOPE_ASSET, asset=asset, can_write=True)
+        self.assertEqual(self.client.get(url, **self.bearer(raw)).status_code, 404)
+        self.assertEqual(self.client.post(url, {'value_id': value.pk}, **self.bearer(raw)).status_code, 404)
+        self.assertEqual(MissionAssetStatus.objects.filter(mission_asset=assignment).count(), 2)
 
     def test_scoped_write_and_session_csrf(self):
         """

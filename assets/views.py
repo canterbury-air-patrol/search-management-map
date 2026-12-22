@@ -12,7 +12,12 @@ from django.views import View
 from organization.decorators import asset_is_operator, asset_is_recorder
 from organization.models import Organization, OrganizationAsset
 from smm.api_helpers import request_data
-from tokens.helpers import asset_list_forbidden_response, restrict_assets_to_token_scope, token_auth_allowed
+from tokens.helpers import (
+    asset_list_forbidden_response,
+    restrict_assets_to_token_scope,
+    token_auth_allowed,
+    token_forbidden_response,
+)
 from .api_permissions import (
     asset_catalog_forbidden_response,
     create_catalog_entry,
@@ -221,6 +226,7 @@ class AssetsView(View):
 
 @method_decorator(login_required, name='dispatch')
 @method_decorator(asset_is_recorder, name='post')
+@method_decorator(token_auth_allowed, name='get')
 class AssetStatusView(View):
     """
     Get or set the status for a given asset.
@@ -229,6 +235,9 @@ class AssetStatusView(View):
     def get(self, request, asset_id):
         """Return the current status for the asset, or an empty object if none is set."""
         asset = get_object_or_404(Asset, pk=asset_id)
+        forbidden = token_forbidden_response(request, asset=asset)
+        if forbidden is not None:
+            return forbidden
         status = AssetStatus.current_for_asset(asset)
         return JsonResponse(status.as_object()) if status else JsonResponse({})
 

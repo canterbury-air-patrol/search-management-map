@@ -2,15 +2,19 @@
 Function decorators to make dealing with missions easier
 """
 
+from contextlib import nullcontext
 from functools import wraps
 
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.http import HttpResponseForbidden, Http404
 from django.core.exceptions import ObjectDoesNotExist
 from django.contrib.auth import get_user_model
 
+from organization.decorators import user_can_operate_asset
 from organization.models import OrganizationMember
 from tokens.helpers import (
+    mission_asset_status_forbidden_response,
     token_auth_allowed,
     token_forbidden_response,
     token_request_requires_write,
@@ -237,3 +241,29 @@ def get_user_from_id(view_func):
         kwargs.pop('user_id')
         return view_func(*args, user=user, **kwargs)
     return wrapper
+
+
+def mission_asset_status_access(view_func):
+    """Require membership and check status permissions on an active assignment."""
+    @wraps(view_func)
+    def wrapper(request, mission_id, asset_id):
+        """Keep the assignment active until both status and timeline writes commit."""
+        write = request.method == 'POST'
+        with transaction.atomic() if write else nullcontext():
+            mission = mission_user_get(mission_id, request.user).mission
+            forbidden = mission_asset_status_forbidden_response(request, mission, asset_id, write=write)
+            if forbidden is not None:
+                return forbidden
+
+            assignments = MissionAsset.objects.select_related('asset', 'mission')
+            if write:
+                assignments = assignments.select_for_update(of=('self', 'mission'))
+            assignment = get_object_or_404(assignments, mission=mission, asset_id=asset_id, removed__isnull=True)
+            if write:
+                if not user_can_operate_asset(request.user, assignment.asset):
+                    return HttpResponseForbidden("Not Authorized to act on behalf of this asset")
+                closed = mission_closed_response(assignment.mission)
+                if closed is not None:
+                    return closed
+            return view_func(request, mission_asset=assignment)
+    return token_auth_allowed(wrapper)
