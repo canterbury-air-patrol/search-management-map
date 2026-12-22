@@ -41,8 +41,10 @@ class TokenManagementViewTestCase(TestCase):
         """
         raw, token = create_api_token(self.smm.user1)
         _other_raw, other_token = create_api_token(self.smm.user2)
+        last_used = timezone.now() - timedelta(minutes=1)
         token.name = 'own token'
-        token.save(update_fields=['name'])
+        token.last_used = last_used
+        token.save(update_fields=['name', 'last_used'])
         other_token.name = 'other token'
         other_token.save(update_fields=['name'])
 
@@ -53,6 +55,7 @@ class TokenManagementViewTestCase(TestCase):
         self.assertEqual([item['id'] for item in data['tokens']], [token.pk])
         self.assertEqual(data['tokens'][0]['name'], 'own token')
         self.assertEqual(data['tokens'][0]['prefix'], token.prefix)
+        self.assertEqual(data['tokens'][0]['last_used'], last_used.isoformat())
         self.assertNotIn('token', data['tokens'][0])
         self.assertNotEqual(data['tokens'][0]['prefix'], raw)
         self.assertNotIn(other_token.pk, [item['id'] for item in data['tokens']])
@@ -75,6 +78,7 @@ class TokenManagementViewTestCase(TestCase):
         self.assertEqual(token.name, 'created token')
         self.assertTrue(token.can_read)
         self.assertTrue(token.can_write)
+        self.assertIsNone(data['last_used'])
         self.assertEqual(APIToken.lookup(raw), token)
 
         list_response = self.smm.client1.get('/tokens/')

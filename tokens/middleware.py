@@ -9,11 +9,13 @@ from datetime import timedelta
 
 from django.http import HttpResponse, HttpResponseForbidden
 from django.urls import Resolver404, resolve
+from django.utils import timezone
 
 from .helpers import SAFE_METHODS, is_token_auth_allowed
 from .models import SCOPE_MISSION, APIToken
 
 
+LAST_USED_UPDATE_INTERVAL = timedelta(minutes=1)
 MAX_QUERY_STRING_TOKEN_LIFETIME = timedelta(days=7)
 QUERY_STRING_TOKEN_URL_NAMES = frozenset((
     'point_labels_all_kml',
@@ -57,6 +59,8 @@ class TokenAuthMiddleware:  # pylint: disable=too-few-public-methods
 
         request.api_token = token
         request.user = token.owner
+        # Authentication counts even if the view later denies resource access.
+        self._record_token_use(token)
         if token.can_write:
             request._dont_enforce_csrf_checks = True
 
@@ -110,3 +114,19 @@ class TokenAuthMiddleware:  # pylint: disable=too-few-public-methods
         if 'HTTP_X_API_KEY' in request.META:
             return request.META['HTTP_X_API_KEY'], False
         return request.GET.get('token'), True
+
+    @staticmethod
+    def _record_token_use(token):
+        """
+        Persist a token last-used timestamp when the stored value is stale.
+        """
+        now = timezone.now()
+        if token.last_used is not None and now - token.last_used < LAST_USED_UPDATE_INTERVAL:
+            return
+
+        # A concurrent request may have refreshed the timestamp since lookup.
+        if APIToken.objects.filter(pk=token.pk, last_used=token.last_used).update(last_used=now):
+            token.last_used = now
+        else:
+            # Read the winning timestamp only on contention. The row may have been deleted.
+            token.last_used = APIToken.objects.filter(pk=token.pk).values_list('last_used', flat=True).first()

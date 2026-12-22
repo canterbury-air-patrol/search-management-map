@@ -3,6 +3,7 @@ Tests for token authentication middleware.
 """
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory, TestCase
@@ -46,6 +47,71 @@ class TokenAuthMiddlewareTestCase(TestCase):
         self.assertEqual(request.user, self.user)
         self.assertEqual(request.api_token, token)
         self.assertTrue(getattr(request, '_dont_enforce_csrf_checks'))
+
+    def test_successful_token_auth_records_first_use(self):
+        """
+        Successful token authentication records the first use timestamp.
+        """
+        raw, token = create_api_token(self.user)
+        used_at = timezone.now()
+        request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
+
+        with patch('tokens.middleware.timezone.now', return_value=used_at):
+            request = self.call_middleware(request)
+
+        token.refresh_from_db()
+        self.assertEqual(token.last_used, used_at)
+        self.assertEqual(request.api_token.last_used, used_at)
+
+    def test_successful_token_auth_updates_stale_last_use(self):
+        """
+        Successful token authentication refreshes stale last-used timestamps.
+        """
+        used_at = timezone.now()
+        stale_last_used = used_at - timedelta(seconds=60)
+        raw, token = create_api_token(self.user, last_used=stale_last_used)
+        request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
+
+        with patch('tokens.middleware.timezone.now', return_value=used_at):
+            request = self.call_middleware(request)
+
+        token.refresh_from_db()
+        self.assertEqual(token.last_used, used_at)
+        self.assertEqual(request.api_token.last_used, used_at)
+
+    def test_concurrent_refresh_preserves_newer_last_use(self):
+        """A slow request cannot overwrite a more recent authentication."""
+        raw, token = create_api_token(self.user)
+        earlier = timezone.now()
+        newer = earlier + timedelta(seconds=1)
+        request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
+        with patch('tokens.middleware.timezone.now', return_value=newer):
+            self.call_middleware(request)
+        delayed = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
+        with (
+            patch('tokens.middleware.APIToken.lookup', return_value=token),
+            patch('tokens.middleware.timezone.now', return_value=earlier),
+        ):
+            delayed = self.call_middleware(delayed)
+        self.assertEqual(delayed.api_token.last_used, newer)
+        token.refresh_from_db()
+        self.assertEqual(token.last_used, newer)
+
+    def test_successful_token_auth_keeps_recent_last_use(self):
+        """
+        Successful token authentication avoids frequent last-used writes.
+        """
+        used_at = timezone.now()
+        recent_last_used = used_at - timedelta(seconds=30)
+        raw, token = create_api_token(self.user, last_used=recent_last_used)
+        request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
+
+        with patch('tokens.middleware.timezone.now', return_value=used_at):
+            request = self.call_middleware(request)
+
+        token.refresh_from_db()
+        self.assertEqual(token.last_used, recent_last_used)
+        self.assertEqual(request.api_token.last_used, recent_last_used)
 
     def test_api_key_header_authenticates_request(self):
         """
@@ -95,33 +161,39 @@ class TokenAuthMiddlewareTestCase(TestCase):
         """
         Revoked tokens are rejected instead of authenticating the request.
         """
-        raw, _token = create_api_token(self.user, revoked=True)
+        raw, token = create_api_token(self.user, revoked=True)
 
         request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
         self.assert_token_rejected(request)
+        token.refresh_from_db()
+        self.assertIsNone(token.last_used)
 
     def test_expired_token_sets_invalid_sentinel(self):
         """
         Expired tokens are rejected instead of authenticating the request.
         """
-        raw, _token = create_api_token(
+        raw, token = create_api_token(
             self.user,
             expires=timezone.now() - timedelta(seconds=1),
         )
 
         request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
         self.assert_token_rejected(request)
+        token.refresh_from_db()
+        self.assertIsNone(token.last_used)
 
     def test_inactive_owner_token_sets_invalid_sentinel(self):
         """
         Tokens owned by inactive users are rejected.
         """
-        raw, _token = create_api_token(self.user)
+        raw, token = create_api_token(self.user)
         self.user.is_active = False
         self.user.save(update_fields=['is_active'])
 
         request = self.factory.get('/mission/1/details/', HTTP_AUTHORIZATION=f'Bearer {raw}')
         self.assert_token_rejected(request)
+        token.refresh_from_db()
+        self.assertIsNone(token.last_used)
 
     def test_missing_token_leaves_request_without_token(self):
         """

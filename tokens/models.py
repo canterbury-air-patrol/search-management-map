@@ -95,6 +95,7 @@ class APIToken(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='api_tokens')
     created = models.DateTimeField(auto_now_add=True)
     expires = models.DateTimeField(null=True, blank=True)
+    last_used = models.DateTimeField(null=True, blank=True)
     revoked = models.BooleanField(default=False)
 
     scope_type = models.CharField(max_length=16, choices=SCOPE_CHOICES)

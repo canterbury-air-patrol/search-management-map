@@ -98,7 +98,7 @@ class TokenProtectedViewTestCase(TestCase):
         """
         A mission-scoped token cannot read another mission the owner belongs to.
         """
-        raw, _token = create_api_token(
+        raw, token = create_api_token(
             self.smm.user1,
             scope_type=SCOPE_MISSION,
             mission=self.mission.get_object(),
@@ -111,12 +111,14 @@ class TokenProtectedViewTestCase(TestCase):
         )
 
         self.assertEqual(response.status_code, 403)
+        token.refresh_from_db()
+        self.assertIsNotNone(token.last_used)
 
     def test_read_only_token_rejects_mission_write(self):
         """
         A read-only mission token cannot create timeline entries.
         """
-        raw, _token = create_api_token(
+        raw, token = create_api_token(
             self.smm.user1,
             scope_type=SCOPE_MISSION,
             mission=self.mission.get_object(),
@@ -134,6 +136,8 @@ class TokenProtectedViewTestCase(TestCase):
         )
 
         self.assertEqual(response.status_code, 403)
+        token.refresh_from_db()
+        self.assertIsNone(token.last_used)
         self.assertEqual(TimeLineEntry.objects.count(), timeline_count)
 
     def test_asset_scoped_token_rejects_mission_write(self):

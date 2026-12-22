@@ -66,6 +66,7 @@ def _token_summary(token):
         'can_admin': token.can_admin,
         'created': token.created.isoformat(),
         'expires': token.expires.isoformat() if token.expires else None,
+        'last_used': token.last_used.isoformat() if token.last_used else None,
         'revoked': token.revoked,
     }
 
