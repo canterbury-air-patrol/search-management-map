@@ -122,9 +122,9 @@ class OrganizationMember(models.Model):
     @classmethod
     def user_current(cls, user):
         """
-        Get all the OrganizationMember classes a user is currently in
+        Return current memberships in active organizations.
         """
-        return cls.objects.filter(user=user, removed__isnull=True)
+        return cls.objects.filter(user=user, removed__isnull=True, organization__deleted__isnull=True)
 
     class Meta:
         indexes = [

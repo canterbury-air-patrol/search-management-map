@@ -447,7 +447,7 @@ class MissionOrganization(models.Model):
         """
         Get all the missions a user is in because they are in an organization
         """
-        org_ids = OrganizationMember.objects.filter(user=user, removed__isnull=True).values('organization')
+        org_ids = OrganizationMember.user_current(user).values('organization')
         return Mission.objects.filter(
             missionorganization__organization__in=org_ids,
             missionorganization__removed__isnull=True,

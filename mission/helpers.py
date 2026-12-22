@@ -39,7 +39,7 @@ def get_my_assets_not_in_mission(mission, user):
     asset_ids_with_no_status = Asset.objects.exclude(assetstatus__isnull=False).values_list('id', flat=True)
     asset_ids = set(asset_ids_with_not_inop) | set(asset_ids_with_no_status)
     asset_ids_owned_by_user = Asset.objects.filter(owner=user).values_list('id', flat=True)
-    org_ids = OrganizationMember.objects.filter(user=user, removed__isnull=True).values_list('organization_id', flat=True)
+    org_ids = OrganizationMember.user_current(user).values_list('organization_id', flat=True)
     org_ids = MissionOrganization.objects.filter(mission=mission, organization__pk__in=[org_ids], removed__isnull=True).values_list('organization_id', flat=True)
     asset_ids_with_common_organization = OrganizationAsset.objects.filter(organization__pk__in=org_ids, removed__isnull=True).values_list('asset_id', flat=True)
     asset_ids = asset_ids & (set(asset_ids_owned_by_user) | set(asset_ids_with_common_organization))

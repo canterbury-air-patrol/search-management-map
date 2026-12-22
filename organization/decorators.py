@@ -19,7 +19,7 @@ def organization_member_get(organization_id, user):
     """
     Get the organization_member for the given organization id and user.
     """
-    organization = get_object_or_404(Organization, pk=organization_id)
+    organization = get_object_or_404(Organization, pk=organization_id, deleted__isnull=True)
     return get_object_or_404(
         OrganizationMember,
         organization=organization,
@@ -175,7 +175,7 @@ def get_organization_from_id(view_func):
     Convert an organization id into an organization object
     """
     def wrapper(*args, **kwargs):
-        organization = get_object_or_404(Organization, pk=kwargs['organization_id'])
+        organization = get_object_or_404(Organization, pk=kwargs['organization_id'], deleted__isnull=True)
         kwargs.pop('organization_id')
         return view_func(*args, organization=organization, **kwargs)
     return wrapper

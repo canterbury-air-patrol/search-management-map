@@ -28,7 +28,9 @@ def mission_user_get(mission_id, user):
     try:
         return MissionUser.objects.get(mission=mission, user=user)
     except ObjectDoesNotExist:
-        mission_organizations = MissionOrganization.objects.filter(mission=mission, removed__isnull=True).select_related('organization')
+        mission_organizations = MissionOrganization.objects.filter(
+            mission=mission, removed__isnull=True, organization__deleted__isnull=True,
+        ).select_related('organization')
 
         # Fetch all OrganizationMember entries for the user in these organizations
         organization_ids = mission_organizations.values_list('organization_id', flat=True)

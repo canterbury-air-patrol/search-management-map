@@ -12,7 +12,7 @@ from django.views import View
 from organization.decorators import asset_is_operator, asset_is_recorder
 from organization.models import Organization, OrganizationAsset
 from smm.api_helpers import request_data
-from tokens.helpers import token_auth_allowed
+from tokens.helpers import asset_list_forbidden_response, restrict_assets_to_token_scope, token_auth_allowed
 from .api_permissions import (
     asset_catalog_forbidden_response,
     create_catalog_entry,
@@ -178,6 +178,7 @@ class AssetsTypeView(View):
         return create_catalog_entry(request, AssetType)
 
 
+@method_decorator(token_auth_allowed, name="dispatch")
 @method_decorator(login_required, name="dispatch")
 class AssetsView(View):
     """
@@ -187,18 +188,20 @@ class AssetsView(View):
         """
         Return all this users assets as json
         """
-        assets = Asset.objects.filter(owner=request.user)
+        assets = restrict_assets_to_token_scope(request, Asset.objects.filter(owner=request.user))
         return JsonResponse({'assets': [a.as_object() for a in assets]})
 
     def get(self, request):
         """
         Show the assets this user is the owner of
         """
+        forbidden = asset_list_forbidden_response(request)
+        if forbidden is not None:
+            return forbidden
         if "application/json" in request.META.get('HTTP_ACCEPT', ''):
             return self.as_json(request)
         return render(request, 'assets/list.html', {})
 
-    @token_auth_allowed
     @transaction.atomic
     def post(self, request):
         """
