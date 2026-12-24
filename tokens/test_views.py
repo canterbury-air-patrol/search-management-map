@@ -276,3 +276,20 @@ class TokenManagementViewTestCase(TestCase):
         self.assertEqual(revoke_response.status_code, 403)
         token.refresh_from_db()
         self.assertFalse(token.revoked)
+
+
+class SettingsPageTests(TestCase):
+    """Only the signed-in owner can use the account screen."""
+
+    def test_settings(self):
+        """Render a CSRF-enabled page without exposing existing credentials."""
+        users = SMMTestUsers()
+        raw, token = create_api_token(users.user1)
+        url = '/tokens/settings/'
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.assertEqual(self.client.get(url, HTTP_X_API_KEY=raw).status_code, 403)
+        response = users.client1.get(url)
+        self.assertContains(response, '/static/user/settings.js')
+        self.assertIn('csrftoken', response.cookies)
+        self.assertNotContains(response, token.key)
+        self.assertIn('no-store', response['Cache-Control'])

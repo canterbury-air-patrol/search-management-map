@@ -14,6 +14,7 @@ function SMMTopBar() {
           <Nav.Link href="/">Missions</Nav.Link>
           <Nav.Link href="/organization/">Organizations</Nav.Link>
           <Nav.Link href="/assets/">Assets</Nav.Link>
+          <Nav.Link href="/tokens/settings/">API tokens</Nav.Link>
         </Nav>
       </Navbar.Collapse>
     </Navbar>

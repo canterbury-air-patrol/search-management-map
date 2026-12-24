@@ -11,10 +11,12 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.db import connection, transaction
 from django.http import HttpResponseForbidden, HttpResponseNotAllowed, JsonResponse
+from django.shortcuts import render
+from django.views.decorators.csrf import ensure_csrf_cookie
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.utils.dateparse import parse_datetime
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from assets.models import Asset
 from mission.models import Mission
@@ -352,3 +354,17 @@ def token_revoke_all(request):
         _lock_owner_tokens(request.user)
         count = revoke(tokens, request.user)
     return JsonResponse({'revoked': count})
+
+
+@require_GET
+@login_required
+@never_cache
+@ensure_csrf_cookie
+def token_settings(request):
+    """Offer familiar resources while still allowing an authorized operator to type an ID."""
+    choices = {
+        'mission': sorted({(m.pk, m.mission_name) for m in Mission.all_user_missions(request.user)}),
+        'asset': list(Asset.objects.filter(owner=request.user).values_list('id', 'name')),
+        'organization': list(Organization.objects.filter(deleted__isnull=True).values_list('id', 'name')),
+    }
+    return render(request, 'tokens/settings.html', {'choices': choices})

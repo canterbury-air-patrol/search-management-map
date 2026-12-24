@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API tokens · Account settings</title>
+  <link rel="stylesheet" href="/static/user/settings.css">
+  <script defer src="/static/user/settings.js"></script>
+</head>
+<body>
+  {{ choices|json_script:"token-choices" }}
+  <div id="root"></div>
+</body>
+</html>
