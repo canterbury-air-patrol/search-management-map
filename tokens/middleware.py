@@ -11,6 +11,7 @@ from django.http import HttpResponse, HttpResponseForbidden
 from django.urls import Resolver404, resolve
 from django.utils import timezone
 
+from .errors import api_error
 from .helpers import SAFE_METHODS, is_token_auth_allowed
 from .models import SCOPE_MISSION, APIToken
 
@@ -47,15 +48,16 @@ class TokenAuthMiddleware:  # pylint: disable=too-few-public-methods
         request.api_token = None
         raw_token, from_query = self._extract_token(request)
         if raw_token is None:
-            return self.get_response(request)
+            response = self.get_response(request)
+            return api_error(response) if request.path_info.startswith('/tokens/') else response
 
         token = APIToken.lookup(raw_token)
         if token is None:
             request._invalid_token = True
-            return token_unauthorized_response()
+            return api_error(token_unauthorized_response())
 
         if not self._allowed(request, token, from_query):
-            return HttpResponseForbidden()
+            return api_error(HttpResponseForbidden())
 
         request.api_token = token
         request.user = token.owner
@@ -64,7 +66,7 @@ class TokenAuthMiddleware:  # pylint: disable=too-few-public-methods
         if token.can_write:
             request._dont_enforce_csrf_checks = True
 
-        response = self.get_response(request)
+        response = api_error(self.get_response(request))
         if from_query:
             response['Cache-Control'] = 'no-store'
             response['Referrer-Policy'] = 'no-referrer'

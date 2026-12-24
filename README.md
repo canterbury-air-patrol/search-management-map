@@ -226,3 +226,15 @@ to process the remaining eligible tokens.
 
 Cleanup keeps audit events and issuance reservations. Valid retries for
 deleted tokens return HTTP 410.
+
+## API errors
+
+Token requests and token management endpoints return JSON errors with
+`code`, a human-readable `message` and optional field details in `errors`.
+The legacy `error` string mirrors `message` unless the endpoint already
+provides a distinct identifier such as `invalid_timeline_order`.
+Use HTTP status and `code`
+for control flow. Common codes are `bad_request` (400), `unauthorized` (401),
+`forbidden` (403), `not_found` (404), `method_not_allowed` (405),
+`conflict` (409) and `gone` (410). Invalid credentials return a Bearer
+challenge. Browser sessions still follow the normal login redirect.

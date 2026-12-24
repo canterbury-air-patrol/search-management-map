@@ -263,7 +263,8 @@ class TokenAdminCatalogValidationAPITestCase(TokenAdminBase):
             with self.subTest(body=body):
                 response = self.client.post('/assets/status/values/', body, content_type='application/json', **headers)
                 self.assertEqual(response.status_code, 400)
-                self.assertEqual(response.json(), {'error': message})
+                self.assertEqual(response.json()['error'], message)
+                self.assertEqual(response.json()['code'], 'bad_request')
         self.assertFalse(AssetStatusValue.objects.filter(name='Test').exists())
 
     def test_deleted_organization_cannot_authorize_creation_or_retry(self):
