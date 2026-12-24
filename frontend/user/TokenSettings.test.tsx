@@ -61,6 +61,7 @@ it('reuses the key on timeout and offers retirement when the secret was lost', a
   await fill()
   await screen.findByText(/No confirmation/)
   expect(await screen.findByText('Active')).toBeVisible()
+  fireEvent.change(screen.getByLabelText('Description (optional)'), { target: { value: '  ' } })
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: ' ' } })
   fireEvent.click(screen.getByText('Create token'))
   await screen.findByText('Invalid name')
@@ -188,4 +189,18 @@ it('refreshes a rejected expiry and preserves the creation draft through rotatio
   await screen.findByText('replacement')
   expect(request.mock.calls[4]![1].body.get('expires')).toBe('2030-01-02T00:00:00Z')
   expect(screen.getByLabelText('Name')).toHaveValue('Draft')
+})
+
+it('displays the description literally and sends it on creation', async () => {
+  const description = '<b>Radar</b>'
+  request
+    .mockResolvedValueOnce(Response.json({ tokens: [] }))
+    .mockResolvedValueOnce(Response.json({ ...item, description, token: 'secret-value' }))
+    .mockResolvedValueOnce(Response.json({ tokens: [{ ...item, description }] }))
+  show()
+  await screen.findByText('No tokens issued.')
+  fireEvent.change(screen.getByLabelText('Description (optional)'), { target: { value: description } })
+  await fill()
+  expect(await screen.findByText(description)).toBeVisible()
+  expect(request.mock.calls[1]![1].body.get('description')).toBe(description)
 })

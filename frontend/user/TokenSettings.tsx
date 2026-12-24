@@ -9,6 +9,7 @@ type Choices = Record<string, [number, string][]>
 interface Token {
   id: number
   name: string
+  description?: string
   prefix: string
   scope_type: string
   asset_id: number | null
@@ -48,7 +49,7 @@ function IssueForm({ choices, busy, onIssue }: { choices: Choices; busy: boolean
           const form = event.currentTarget
           const data = new URLSearchParams()
           new FormData(form).forEach((value, key) => data.set(key, String(value)))
-          data.set('name', (data.get('name') ?? '').trim())
+          for (const key of ['description', 'name']) data.set(key, (data.get(key) ?? '').trim())
           if (field) {
             const id = field + '_id'
             // Match Django's integer parsing without rounding large IDs.
@@ -91,6 +92,11 @@ function IssueForm({ choices, busy, onIssue }: { choices: Choices; busy: boolean
                 </datalist>
               </Form.Group>
             )}
+            <Form.Group className="col-12" controlId="description">
+              <Form.Label>Description (optional)</Form.Label>
+              <Form.Control name="description" maxLength={500} placeholder="Device or integration details" />
+              <Form.Text>Use operational details only. Keep secrets and personal information out of this field.</Form.Text>
+            </Form.Group>
             <Form.Group className="col-md-4" controlId="expires">
               <Form.Label>Expires (local time)</Form.Label>
               <Form.Control type="datetime-local" name="expires" />
@@ -298,6 +304,7 @@ export function TokenSettings({ choices }: { choices: Choices }) {
                     <strong>{token.name}</strong>
                     <br />
                     <code>{token.prefix}</code>
+                    {token.description && <div className="small text-secondary">{token.description}</div>}
                   </td>
                   <td>
                     {scopes[token.scope_type]} {token.mission_id ?? token.asset_id}

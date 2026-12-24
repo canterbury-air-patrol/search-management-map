@@ -69,6 +69,7 @@ def _token_summary(token):
         'id': token.pk,
         'prefix': token.prefix,
         'name': token.name,
+        'description': token.description,
         'scope_type': token.scope_type,
         'organization_id': token.organization_id,
         'mission_id': token.mission_id,
@@ -185,14 +186,28 @@ def _validate_scope_resources(scope_type, resource_ids):
     return None
 
 
-def _validated_token_data(post):
-    """
-    Return validated token creation fields or a 400 response.
-    """
+def _parse_token_labels(post):
+    """Validate the user-facing name and optional description."""
     name = post.get('name', '').strip()
     max_length = APIToken._meta.get_field('name').max_length
     if not 1 <= len(name) <= max_length:
         return None, _bad_request(f'name must be between 1 and {max_length} characters')
+
+    description = post.get('description', '').strip()
+    limit = APIToken._meta.get_field('description').max_length
+    if len(description) > limit or '\x00' in description:
+        return None, _bad_request(f'description must be at most {limit} characters without null bytes')
+
+    return {'name': name, 'description': description}, None
+
+
+def _validated_token_data(post):
+    """
+    Return validated token creation fields or a 400 response.
+    """
+    labels, error = _parse_token_labels(post)
+    if error is not None:
+        return None, error
 
     scope_type = post.get('scope_type')
     resource_ids = {}
@@ -214,7 +229,7 @@ def _validated_token_data(post):
         return None, error
 
     return {
-        'name': name,
+        **labels,
         'scope_type': scope_type,
         'organization_id': resource_ids['organization_id'],
         'mission_id': resource_ids['mission_id'],
@@ -257,6 +272,9 @@ def _create_token(request, original=None):
         # The unique owner/key pair serializes concurrent requests. Hash only
         # validated fields so CSRF tokens and form field order do not matter.
         fingerprint = token_data.copy()
+        # Preserve issuance reservations from before descriptions existed.
+        if not fingerprint['description']:
+            del fingerprint['description']
         if original:
             fingerprint = {'rotates': original.pk, 'expires': None}
         if token_data['expires'] is not None:
@@ -387,7 +405,7 @@ def token_settings(request):
 def _rotation_fields(original, expires):
     """Only expiry may differ from the source configuration."""
     return {
-        'name': original.name, 'scope_type': original.scope_type, 'expires': expires,
+        'name': original.name, 'description': original.description, 'scope_type': original.scope_type, 'expires': expires,
         'mission_id': original.mission_id, 'asset_id': original.asset_id, 'organization_id': original.organization_id,
         'can_read': str(original.can_read), 'can_write': str(original.can_write), 'can_admin': str(original.can_admin),
     }

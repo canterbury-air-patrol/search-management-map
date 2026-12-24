@@ -91,6 +91,10 @@ Token management accepts form data and requires a session.
 | `GET /tokens/` | Lists metadata including ID, prefix, scope, expiry, last use and revocation |
 | `POST /tokens/<id>/revoke/` | Revokes the token |
 
+Include an optional `description` of up to 500 characters for operational
+context. Keep passwords, secrets and personal details out of this field.
+Descriptions are trimmed before retry comparisons and copied during rotation.
+
 Supply a `name` and a `scope_type`. There is no default scope. Choose the
 smallest applicable scope. Use `mission` with `mission_id`, `asset` with
 `asset_id`, or `org` with `organization_id`. The collection scopes are `all_orgs`, `all_missions` and

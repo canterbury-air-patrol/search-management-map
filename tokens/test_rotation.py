@@ -20,7 +20,7 @@ class RotationTests(TestCase):
     def setUp(self):
         self.users = SMMTestUsers()
         self.client = self.users.client1
-        self.raw, self.old = create_api_token(self.users.user1, scope_type='asset',
+        self.raw, self.old = create_api_token(self.users.user1, scope_type='asset', description='boat',
                                               asset=AssetsHelpers(self.users).create_asset(), can_write=True, can_read=False)
         self.rotate_url = f'/tokens/{self.old.pk}/rotate/'
 
@@ -54,6 +54,7 @@ class RotationTests(TestCase):
         self.assertEqual(first.status_code, 201)
         new = APIToken.lookup(first.json()['token'])
         self.assertEqual(new.asset, self.old.asset)
+        self.assertEqual(new.description, 'boat')
         self.assertEqual(new.scope_type, 'asset')
         self.assertTrue(new.can_write)
         self.assertFalse(new.can_read)
