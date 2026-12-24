@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from assets.models import AssetStatusValue
 from assets.tests import AssetsHelpers
+from data.models import AssetPointTime
 from organization.tests import OrganizationFunctions
 from mission.models import MissionAsset, MissionAssetStatus, MissionAssetStatusValue
 from mission.tests import MissionFunctions
@@ -359,6 +360,25 @@ class TokenProtectedViewTestCase(TestCase):
         self.assertEqual(self.client.get(url, **self.bearer(raw)).status_code, 404)
         self.assertEqual(self.client.post(url, {'value_id': value.pk}, **self.bearer(raw)).status_code, 404)
         self.assertEqual(MissionAssetStatus.objects.filter(mission_asset=assignment).count(), 2)
+
+    def test_asset_token_records_position_without_session(self):
+        """A device can report a position using just its write-enabled asset token."""
+        asset = self.assets.create_asset(owner=self.smm.user1)
+        mission = self.mission.get_object()
+        MissionAsset.objects.create(mission=mission, asset=asset, creator=self.smm.user1)
+        raw, _token = create_api_token(
+            self.smm.user1, scope_type=SCOPE_ASSET, asset=asset, can_write=True, can_read=False,
+        )
+        response = Client(enforce_csrf_checks=True).post(
+            f'/data/assets/{asset.pk}/position/add/',
+            {'lat': '-43.5', 'lon': '172.5', 'heading': '90'},
+            **self.bearer(raw),
+        )
+        self.assertEqual(response.status_code, 200)
+        position = AssetPointTime.objects.get(asset=asset, mission=mission)
+        self.assertEqual(position.created_by, self.smm.user1)
+        self.assertEqual(position.geo.coords, (172.5, -43.5))
+        self.assertEqual(position.heading, 90)
 
     def test_scoped_write_and_session_csrf(self):
         """

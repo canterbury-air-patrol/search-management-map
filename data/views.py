@@ -68,11 +68,9 @@ def asset_record_position(request, asset):
     """
     Record the current position of an asset.
 
-    Only allows recording of the assets position by the owner.
-
-    Recording a position mutates state, so it requires POST (Django's CSRF
-    protection only covers unsafe methods). Basic assets that can only issue
-    simple requests can authenticate with an in-URL token (see the tokens app).
+    The owner or an authorized recorder can POST using a session or a
+    write-enabled token in the Authorization or X-API-Key header.
+    Query-string tokens are accepted only on designated KML routes.
 
     Return the last command that applies to an object
     """
