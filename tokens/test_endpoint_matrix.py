@@ -105,6 +105,7 @@ class EndpointMiddlewareTests(TestCase):
         reader, _ = create_api_token(owner)
         writer, _ = create_api_token(owner, can_read=False, can_write=True)
         admin, _ = create_api_token(owner, can_write=True, can_admin=True)
+        disabled, _ = create_api_token(owner, can_read=False, can_write=False)
         self.client.force_login(owner)
         for path, method, allowed in documented_operations():
             with self.subTest(path=path, method=method):
@@ -113,6 +114,8 @@ class EndpointMiddlewareTests(TestCase):
                 self.assertEqual(response.status_code, 401)
                 self.assertEqual(response['WWW-Authenticate'], 'Bearer')
                 raw = writer if method in SAFE_METHODS else reader
+                if path == '/tokens/current/':
+                    raw = disabled
                 response = self.client.generic(method, url, HTTP_X_API_KEY=raw if allowed else admin)
                 self.assertEqual(response.status_code, 403)
         self.assertEqual(self.client.get('/mission/list/').json(), {'missions': []})

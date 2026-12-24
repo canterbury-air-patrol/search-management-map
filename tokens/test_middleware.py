@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory, TestCase
+from django.urls import resolve
 from django.utils import timezone
 
 from .middleware import TokenAuthMiddleware
@@ -34,6 +35,16 @@ class TokenAuthMiddlewareTestCase(TestCase):
         response = TokenAuthMiddleware(get_response)(request)
         self.assertEqual(response, request)
         return seen['request']
+
+    def test_write_only_inspection_requires_the_actual_view(self):
+        """Another token-enabled route may reuse the inspection URL name."""
+        raw, _ = create_api_token(self.user, can_read=False, can_write=True)
+        request = self.factory.get('/mission/1/details/', HTTP_X_API_KEY=raw)
+        match = resolve(request.path_info)
+        match.url_name = 'token_info'
+        with patch('tokens.middleware.resolve', return_value=match):
+            response = TokenAuthMiddleware(self.fail)(request)
+        self.assertEqual(response.status_code, 403)
 
     def test_bearer_token_authenticates_request(self):
         """

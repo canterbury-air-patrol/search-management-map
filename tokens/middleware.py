@@ -14,6 +14,7 @@ from django.utils import timezone
 from .errors import api_error
 from .helpers import SAFE_METHODS, is_token_auth_allowed
 from .models import SCOPE_MISSION, APIToken
+from .views import token_info
 
 
 LAST_USED_UPDATE_INTERVAL = timedelta(minutes=1)
@@ -84,7 +85,8 @@ class TokenAuthMiddleware:  # pylint: disable=too-few-public-methods
         if 'admin' in match.app_names or not is_token_auth_allowed(match.func, request.method):
             return False
         if request.method in SAFE_METHODS:
-            if not token.can_read:
+            inspecting_grant = match.func is token_info and request.method == 'GET' and token.can_write
+            if not token.can_read and not inspecting_grant:
                 return False
         elif not token.can_write:
             return False

@@ -238,3 +238,15 @@ for control flow. Common codes are `bad_request` (400), `unauthorized` (401),
 `forbidden` (403), `not_found` (404), `method_not_allowed` (405),
 `conflict` (409) and `gone` (410). Invalid credentials return a Bearer
 challenge. Browser sessions still follow the normal login redirect.
+
+## Inspecting a credential
+
+Send `GET /tokens/current/` with a Bearer or X-API-Key header. Devices
+can use read or write access, including write-only credentials. The
+response lists only this token’s scope, resource IDs, permission flags
+and expiry. These are upper bounds. The owner’s current roles, active
+assignments and organization links still determine access.
+
+Check `expires` while the credential is valid. Expired, revoked and
+invalid credentials all return the same HTTP 401 response, as do
+credentials belonging to inactive accounts.
