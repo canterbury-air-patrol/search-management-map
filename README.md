@@ -166,3 +166,13 @@ This project is licensed under GNU GPLv2 see the [LICENSE.md](LICENSE.md) file f
 
 ## Acknowledgements
 Thanks to all the wonderful people who wrote, tested, and provided feedback on the libraries and applications we used to make this.
+
+## Token audit history
+
+Staff with the Django `tokens.view_tokenevent` permission can inspect
+read-only events in the admin site. Issuance, renaming, revocation and
+administrative deletion record the time, actor, owner and token IDs.
+This includes tokens deleted when staff remove a user or asset in the admin.
+Events retain selected metadata including names and survive token cleanup.
+Keep secrets out of names. Token values and digests are never copied into
+the history. Existing credentials have no retroactive issuance event.

@@ -9,7 +9,7 @@ from django.test import Client, TestCase, TransactionTestCase, skipUnlessDBFeatu
 
 from smm.tests import SMMTestUsers
 
-from .models import APIToken, TokenCreation
+from .models import APIToken, TokenCreation, TokenEvent
 
 
 DATA = {'name': 'tracker', 'scope_type': 'global'}
@@ -38,6 +38,7 @@ class TokenRetryTests(TestCase):
         self.assertEqual(retry.status_code, 200)
         self.assertIn('no-store', retry['Cache-Control'])
         self.assertEqual(retry.json(), expected)
+        self.assertEqual(TokenEvent.objects.filter(action="created").count(), 1)
         self.assertEqual(APIToken.objects.count(), 1)
 
     def test_equivalent_expiry_offsets(self):
@@ -87,6 +88,7 @@ class TokenRetryTests(TestCase):
             self.assertEqual(response.status_code, 400)
         self.assertEqual(self.post('/tokens/', {}, **KEY).status_code, 400)
         self.assertFalse(TokenCreation.objects.exists())
+        self.assertFalse(TokenEvent.objects.exists())
         self.assertFalse(APIToken.objects.exists())
 
     def test_failed_response_releases_key(self):
@@ -94,6 +96,7 @@ class TokenRetryTests(TestCase):
         with patch('tokens.views._token_summary', side_effect=RuntimeError), self.assertRaises(RuntimeError):
             self.post('/tokens/', DATA, **KEY)
         self.assertFalse(TokenCreation.objects.exists())
+        self.assertFalse(TokenEvent.objects.exists())
         self.assertFalse(APIToken.objects.exists())
         self.assertEqual(self.post('/tokens/', DATA, **KEY).status_code, 201)
 
@@ -124,6 +127,7 @@ class ConcurrentTokenRetryTests(TransactionTestCase):
         expected = first.json()
         self.assertEqual(APIToken.lookup(expected.pop('token')), APIToken.objects.get())
         self.assertEqual(retry.json(), expected)
+        self.assertEqual(TokenEvent.objects.filter(action="created").count(), 1)
 
     def test_concurrent_conflict(self):
         """Only the winning request determines the credential's permissions."""
@@ -166,6 +170,7 @@ class BulkRevocationTests(TestCase):
         self.assertTrue(retry['revoked'])
         self.assertNotIn('token', retry)
         self.assertEqual(len(client.get('/tokens/').json()['tokens']), 3)
+        self.assertEqual(TokenEvent.objects.filter(action="revoked", actor_id=users.user1.pk).count(), 3)
 
 
 class ConcurrentBulkRevocationTests(TransactionTestCase):

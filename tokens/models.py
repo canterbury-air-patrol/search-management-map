@@ -97,6 +97,7 @@ class APIToken(models.Model):
     expires = models.DateTimeField(null=True, blank=True)
     last_used = models.DateTimeField(null=True, blank=True)
     revoked = models.BooleanField(default=False)
+    revoked_at = models.DateTimeField(null=True, editable=False)
 
     scope_type = models.CharField(max_length=16, choices=SCOPE_CHOICES)
     organization = models.ForeignKey(Organization, null=True, blank=True, on_delete=models.CASCADE)
@@ -170,3 +171,20 @@ class TokenCreation(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['owner', 'key_hash'], name='unique_token_creation_per_owner'),
         ]
+
+
+class TokenEvent(models.Model):
+    """Historical IDs survive removal of the credential and its account."""
+
+    timestamp = models.DateTimeField(auto_now_add=True)
+    token_id = models.PositiveBigIntegerField(db_index=True)
+    owner_id = models.PositiveBigIntegerField(db_index=True)
+    actor_id = models.PositiveBigIntegerField(null=True)
+    action = models.CharField(max_length=24)
+    details = models.JSONField(default=dict)
+
+    @classmethod
+    def record(cls, token, actor, action, **details):
+        """Only pass explicitly selected metadata, never a request or model dump."""
+        cls.objects.create(token_id=token.pk, owner_id=token.owner_id, actor_id=actor.pk if actor else None,
+                           action=action, details=details)
