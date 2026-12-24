@@ -5,7 +5,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: false,
     setupFiles: ['./frontend/test-setup.ts'],
-    include: ['frontend/**/*.test.{ts,tsx}'],
+    include: ['frontend/**/*.test.{ts,tsx,mjs}'],
     css: false,
     coverage: {
       provider: 'v8',
