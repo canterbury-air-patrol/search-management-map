@@ -71,6 +71,16 @@ class AssignmentStatusTests(TestCase):
             self.assertEqual(self.client.get(self.path, **headers).status_code, 200)
             self.check_write(headers, 403)
 
+    def test_assignment_removal_ends_access_for_existing_token(self):
+        """A device must lose both read and write access on removal."""
+        headers = self.headers(SCOPE_ASSET, asset=self.asset)
+        self.check_write(headers, 200)
+        self.assertEqual(self.client.get(self.path, **headers).status_code, 200)
+        self.assignment.removed = timezone.now()
+        self.assignment.save(update_fields=['removed'])
+        self.assertEqual(self.client.get(self.path, **headers).status_code, 404)
+        self.check_write(headers, 404)
+
     def test_organization_links(self):
         """Organization writes require asset links, collection qualifiers follow their resource."""
         org = OrganizationFunctions(self.users).create_organization('Status org')

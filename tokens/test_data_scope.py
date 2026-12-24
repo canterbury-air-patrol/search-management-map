@@ -1,5 +1,5 @@
 """
-Tests for token scope enforcement on data aggregate endpoints.
+Tests for token scope enforcement on geometry and data aggregate endpoints.
 """
 
 from django.contrib.gis.geos import LineString, Point, Polygon
@@ -14,12 +14,12 @@ from organization.tests import OrganizationFunctions
 from smm.tests import SMMTestUsers
 
 from .models import SCOPE_ALL_ASSETS, SCOPE_ALL_MISSIONS, SCOPE_ASSET, SCOPE_MISSION, SCOPE_ORGANIZATION
-from .test_helpers import create_api_token
+from .test_helpers import create_api_token, denied_mission_writers
 
 
 class TokenDataAggregateScopeTestCase(TestCase):
     """
-    Tests for token access to cross-mission data endpoints.
+    Tests for token access to mission geometry and cross-mission data endpoints.
     """
     asset_urls = ('/mission/all/assets/', '/mission/current/assets/')
 
@@ -51,6 +51,42 @@ class TokenDataAggregateScopeTestCase(TestCase):
             yield prefix + f'users/{self.smm.user1.username}/position/history/'
             for kind in ('pois', 'userpolygons', 'userlines'):
                 yield prefix + f'{kind}/current/'
+
+    def test_geometry_replacement_requires_write_access_to_source_mission(self):
+        """Only a matching writer can create a successor and retire the original."""
+        mission = self.mission.get_object()
+        self.add_data(self.mission, 172)
+        writer, _ = create_api_token(self.smm.user1, scope_type=SCOPE_MISSION, mission=mission, can_write=True)
+        denied = denied_mission_writers(self.smm, mission, self.other_mission.get_object())
+        points = {'points': 3, 'point0_lat': -41, 'point0_lng': 171, 'point1_lat': -42,
+                  'point1_lng': 172, 'point2_lat': -41, 'point2_lng': 172}
+        for kind, path, fields in (('poi', 'pois', {'lat': -41, 'lon': 171}),
+                                   ('line', 'userlines', points), ('polygon', 'userpolygons', points)):
+            with self.subTest(kind=kind):
+                original = GeoTimeLabel.objects.get(geo_type=kind, mission=mission)
+                url = f'/data/{path}/{original.pk}/replace/'
+                data = dict(fields, label='updated')
+                count = GeoTimeLabel.objects.count()
+                for reason, raw, status in denied:
+                    self.assertEqual(self.client.post(url, data, **self.bearer(raw)).status_code, status, reason)
+                    original.refresh_from_db()
+                    self.assertIsNone(original.replaced_by_id)
+                    self.assertIsNone(original.replaced_at)
+                    self.assertEqual(GeoTimeLabel.objects.count(), count)
+                self.assert_replacement(self.client.post(url, data, **self.bearer(writer)), original, count)
+
+    def assert_replacement(self, response, original, count):
+        """Check the successor stored in the database matches the GeoJSON result."""
+        self.assertEqual(response.status_code, 200)
+        original.refresh_from_db()
+        self.assertEqual(GeoTimeLabel.objects.count(), count + 1)
+        self.assertIsNotNone(original.replaced_at)
+        successor = original.replaced_by
+        self.assertEqual(successor.mission, original.mission)
+        self.assertEqual(successor.created_by, self.smm.user1)
+        self.assertEqual(successor.geo_type, original.geo_type)
+        self.assertEqual(successor.label, 'updated')
+        self.assertEqual(response.json()['features'][0]['id'], successor.pk)
 
     def test_restricted_tokens_reject_aggregate_reads(self):
         """Resource and asset scopes cannot read cross-mission aggregates."""

@@ -16,7 +16,7 @@ from smm.tests import SMMTestUsers
 from search.models import Search
 
 from .models import SCOPE_ALL_MISSIONS, SCOPE_MISSION
-from .test_helpers import create_api_token
+from .test_helpers import create_api_token, denied_mission_writers
 
 
 class TokenSearchScopeTestCase(TestCase):
@@ -172,6 +172,25 @@ class TokenSearchScopeTestCase(TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(Search.objects.count(), 0)
+
+    def test_queue_changes_require_write_access_to_search_mission(self):
+        """Denied queue and unqueue requests must leave the stored state intact."""
+        saved = self.smm.client1.post('/search/sector/create/', self.sector_data(self.poi))
+        search = Search.objects.get(pk=self.assert_search_feature(saved)['id'])
+        url = f'/search/{search.pk}/queue/'
+        writer, _ = create_api_token(self.smm.user1, scope_type=SCOPE_MISSION, mission=self.poi.mission, can_write=True)
+        denied = denied_mission_writers(self.smm, self.poi.mission, self.other_poi.mission)
+
+        for method, queued in ((self.client.post, True), (self.client.delete, False)):
+            before = search.queued_at
+            for reason, raw, status in denied:
+                with self.subTest(method=method.__name__, reason=reason):
+                    self.assertEqual(method(url, **self.bearer(raw)).status_code, status)
+                    search.refresh_from_db()
+                    self.assertEqual(search.queued_at, before)
+            self.assertContains(method(url, **self.bearer(writer)), 'Success')
+            search.refresh_from_db()
+            self.assertEqual(search.queued_at is not None, queued)
 
     def creation_cases(self):
         """Supply valid inputs for each geometry and search pattern."""
