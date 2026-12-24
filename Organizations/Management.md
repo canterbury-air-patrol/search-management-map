@@ -15,7 +15,7 @@ On this page you will see the details of the organization including all the curr
 You can add a user by selecting the desired user from the drop-down box under the list of users and clicking the `Add` button to the right.
 
 ## Changing a Users Organization Role
-The [Organizational Role](Roles) of each member can be changed by selecting a new role from the drop-down box by their name and clicking `Save`. Note: You cannot change your own Role.
+The [Organizational Role](Roles.html) of each member can be changed by selecting a new role from the drop-down box by their name and clicking `Save`. Note: You cannot change your own Role.
 
 ## Remove a User
 Members with the `Admin` role can remove a user by click the `Delete` button next to their name. Note: You cannot remove yourself.

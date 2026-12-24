@@ -2,7 +2,7 @@
 sort: 2
 ---
 # Adding Assets
-Currently only administrators can add [assets](/Assets/README.md) to Search Management Map.
+Currently only administrators can add [assets](../Assets/) to Search Management Map.
 
 ## Asset Types
 Asset types are a way to group assets that have similar functionality and/or performance. Each search has an associated asset type because generally their parameters will vary based on the asset type that is intended to conduct the search.
