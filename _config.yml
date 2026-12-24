@@ -6,9 +6,7 @@ url: "https://canterbury-air-patrol.github.io" # the base hostname & protocol fo
 github_username:  canterbury-air-patrol
 
 # Build settings
-remote_theme: rundocs/jekyll-rtd-theme
-
-nav_version: true
+theme: jekyll-theme-primer
 
 readme_index:
   with_frontmatter: true
