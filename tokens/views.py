@@ -4,8 +4,9 @@ Views for self-service API token management.
 
 import hashlib
 import json
-from datetime import UTC
+from datetime import UTC, timedelta
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.db import connection, transaction
@@ -152,7 +153,10 @@ def _parse_expires(value):
     if timezone.is_naive(expires):
         expires = timezone.make_aware(expires, timezone.get_current_timezone())
 
-    if expires <= timezone.now():
+    now = timezone.now()
+    if settings.TOKEN_MAX_DAYS and expires > now + timedelta(days=settings.TOKEN_MAX_DAYS):
+        return None, _bad_request("expires exceeds the maximum token lifetime")
+    if expires <= now:
         return None, _bad_request('expires must be in the future')
 
     return expires, None
@@ -258,6 +262,10 @@ def _create_token(request):
         if not reserved:
             return _retry_response(creation, request_hash)
 
+    # Only compute relative defaults after reserving a stable retry fingerprint.
+    days = settings.TOKEN_DEFAULT_DAYS or settings.TOKEN_MAX_DAYS
+    if token_data["expires"] is None and days:
+        token_data["expires"] = timezone.now() + timedelta(days=days)
     raw, prefix, key = APIToken.generate()
     token = APIToken.objects.create(key=key, prefix=prefix, owner=request.user, **token_data)
     TokenEvent.record(token, request.user, 'created', scope=token.scope_type, name=token.name,
