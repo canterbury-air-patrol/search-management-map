@@ -6,6 +6,7 @@ import hashlib
 import json
 from datetime import UTC
 
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.db import connection, transaction
 from django.http import HttpResponseForbidden, HttpResponseNotAllowed, JsonResponse
@@ -215,6 +216,17 @@ def _validated_token_data(request):
     }, None
 
 
+def _lock_owner_tokens(owner):
+    """
+    Serialize issuance with account-wide revocation until the transaction ends.
+
+    Locking token rows is not enough: revocation cannot see an uncommitted one.
+    Take this lock before any other. It does not block foreign key references
+    to the user, so unrelated writes can continue.
+    """
+    get_user_model().objects.select_for_update(no_key=True).only('pk').get(pk=owner.pk)
+
+
 @transaction.atomic
 def _create_token(request):
     """Commit the optional retry reservation and its new credential together."""
@@ -222,6 +234,7 @@ def _create_token(request):
     if retry_key is not None and (not retry_key.strip() or len(retry_key) > 255):
         return _bad_request('Invalid Idempotency-Key')
 
+    _lock_owner_tokens(request.user)
     token_data, error = _validated_token_data(request)
     if error is not None:
         return error
@@ -305,3 +318,26 @@ def token_revoke(request, token_id):
     token.revoked = True
     token.save(update_fields=['revoked'])
     return JsonResponse({'status': 'revoked'})
+
+
+@login_required
+@never_cache
+def token_revoke_all(request):
+    """Preview or explicitly confirm account-wide revocation."""
+    forbidden = _session_only_response(request)
+    if forbidden is not None:
+        return forbidden
+    tokens = APIToken.objects.filter(owner=request.user, revoked=False)
+    if request.method == 'GET':
+        return JsonResponse({
+            'count': tokens.count(),
+            'warning': 'All connected devices and feeds using these tokens will lose access.',
+        })
+    if request.method != 'POST':
+        return HttpResponseNotAllowed(['GET', 'POST'])
+    if request.POST.get('confirm') != 'yes':
+        return _bad_request('Confirm revocation with confirm=yes')
+    with transaction.atomic():
+        _lock_owner_tokens(request.user)
+        count = tokens.update(revoked=True)
+    return JsonResponse({'revoked': count})

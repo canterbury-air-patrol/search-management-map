@@ -21,12 +21,12 @@ def supported_methods(match, url):
         return {method.upper() for method in view.http_method_names
                 if method not in ('head', 'options') and hasattr(view, method)}
 
-    # Probe Django's method decorators before login. Two views build their
+    # Probe Django's method decorators before login. Some views build their
     # own 405 response inside login_required, so give them a signed-in user.
     request = RequestFactory().options(url)
     request.user = AnonymousUser()
-    if match.url_name in ('asset_status_values_list', 'token_list'):
-        request.user = get_user_model()()
+    if match.url_name in ('asset_status_values_list', 'token_list', 'token_revoke_all'):
+        request.user = get_user_model()(pk=1)
     response = match.func(request, *match.args, **match.kwargs)
     if response.status_code == 405:
         return {method.strip() for method in response['Allow'].split(',')}

@@ -1,11 +1,11 @@
 """Retry guarantees for session-authenticated credential creation."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from threading import Barrier
 from unittest.mock import patch
 
 from django.db import connections
-from django.test import Client, TestCase, TransactionTestCase
+from django.test import Client, TestCase, TransactionTestCase, skipUnlessDBFeature
 
 from smm.tests import SMMTestUsers
 
@@ -134,3 +134,70 @@ class ConcurrentTokenRetryTests(TransactionTestCase):
         token = APIToken.objects.get()
         self.assertEqual(APIToken.lookup(first.json()['token']), token)
         self.assertEqual(token.can_write, write.status_code == 201)
+
+
+class BulkRevocationTests(TestCase):
+    """Mass revocation must leave other owners and browser sessions untouched."""
+
+    def test_confirmation_and_retry(self):
+        """A lost issuance response cannot undo an account-wide revocation."""
+        users = SMMTestUsers()
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(users.user1)
+        client.get('/')
+        csrf = {'HTTP_X_CSRFTOKEN': client.cookies['csrftoken'].value}
+        url = '/tokens/revoke-all/'
+        first = client.post('/tokens/', DATA, **KEY, **csrf).json()
+        client.post('/tokens/', DATA, **csrf)
+        old = client.post('/tokens/', DATA, **csrf).json()
+        client.post(f"/tokens/{old['id']}/revoke/", **csrf)
+        other = users.client2.post('/tokens/', DATA).json()
+        self.assertIn("devices and feeds", client.get(url).json()["warning"])
+        self.assertEqual(client.get(url).json()['count'], 2)
+        self.assertEqual(client.post(url, {'confirm': 'yes'}).status_code, 403)
+        self.assertEqual(client.post(url, {'confirm': 'no'}, **csrf).status_code, 400)
+        self.assertEqual(client.get(url).json()['count'], 2)
+        for count in (2, 0):
+            self.assertEqual(client.post(url, {'confirm': 'yes'}, **csrf).json(), {'revoked': count})
+        self.assertIsNone(APIToken.lookup(first['token']))
+        self.assertIsNotNone(APIToken.lookup(other['token']))
+        retry = client.post('/tokens/', DATA, **KEY, **csrf).json()
+        self.assertEqual(retry['id'], first['id'])
+        self.assertTrue(retry['revoked'])
+        self.assertNotIn('token', retry)
+        self.assertEqual(len(client.get('/tokens/').json()['tokens']), 3)
+
+
+class ConcurrentBulkRevocationTests(TransactionTestCase):
+    """Account-wide revocation must include credentials still being issued."""
+
+    @skipUnlessDBFeature('has_select_for_update')
+    def test_revocation_waits_for_issuance(self):
+        """A token committed during revocation must not outlive it."""
+        issuer = SMMTestUsers().client1
+        revoker = Client()
+        revoker.cookies = issuer.cookies.copy()
+        generate = APIToken.generate
+        revocations = []
+
+        def revoke_all():
+            try:
+                return revoker.post('/tokens/revoke-all/', {'confirm': 'yes'})
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            def generate_during_revocation():
+                # Issuance is mid-transaction. Without the owner lock,
+                # revocation finishes here and misses the new token.
+                revocations.append(pool.submit(revoke_all))
+                wait(revocations, timeout=1)
+                return generate()
+
+            with patch.object(APIToken, 'generate', side_effect=generate_during_revocation):
+                issued = issuer.post('/tokens/', DATA)
+            revoked = revocations[0].result(timeout=10)
+
+        self.assertEqual(issued.status_code, 201)
+        self.assertEqual(revoked.json(), {'revoked': 1})
+        self.assertIsNone(APIToken.lookup(issued.json()['token']))

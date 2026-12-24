@@ -158,6 +158,7 @@ Other collections also include missions visible through organizations.
 | Path | Methods | Access |
 |---|---|---|
 | `/tokens/` | GET, POST | Own credentials |
+| `/tokens/revoke-all/` | GET, POST | Preview unrevoked count, then submit `confirm=yes` to revoke all your tokens |
 | `/tokens/{token_id}/revoke/` | POST | Own credential |
 | `/organization/` | POST | Create organization |
 | `/` | GET | Mission selector |
