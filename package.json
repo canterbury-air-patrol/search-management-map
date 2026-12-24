@@ -5,8 +5,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "check": "tsc --noEmit && eslint --max-warnings 0 frontend/ && prettier -c frontend/",
-    "build-only": "esbuild $(esbuild-config) && mkdir -p dist/icons && cp frontend/icons/*.png dist/icons/",
-    "build": "esbuild $(esbuild-config) && mkdir -p dist/icons && cp frontend/icons/*.png dist/icons/ && cp -dpR dist/* map/static/",
+    "build-only": "node frontend/build.mjs && mkdir -p dist/icons && cp frontend/icons/*.png dist/icons/",
+    "build": "npm run build-only && cp -dpR dist/* map/static/",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"
@@ -28,7 +28,6 @@
     "@canterbury-air-patrol/sar-search-runner": "0.1.3",
     "bootstrap": "^5.3.9",
     "esbuild": "^0.28.2",
-    "esbuild-config": "^1.0.1",
     "leaflet": "^1.9.4",
     "leaflet-realtime": "^2.2.0",
     "leaflet.locatecontrol": "^0.91.0",
