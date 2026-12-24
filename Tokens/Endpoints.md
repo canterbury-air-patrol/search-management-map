@@ -4,12 +4,12 @@ title: Endpoint permissions
 ---
 # API token endpoint reference
 
-Every application operation below accepts a signed-in session with normal CSRF checks.
+Except for `GET /tokens/current/`, each operation accepts a signed-in session with normal CSRF checks.
 The scope column describes the additional option of using a token in
 `Authorization: Bearer <secret>` or `X-API-Key: <secret>`. A token acts as its owner.
 Use [the token guide](./) to grant only the required flags.
 
-- GET requires `can_read`. POST, PATCH and DELETE require `can_write`.
+- GET requires `can_read` except on `/tokens/current/`, which also accepts write-only credentials. POST, PATCH and DELETE require `can_write`.
   **Admin** adds `can_admin` to the indicated method. Extra flags are cumulative.
 - **Both** means GET returns HTML by default and JSON with `Accept: application/json`.
   Permissions apply to both. Use the listed methods for application operations.
@@ -157,11 +157,20 @@ Other collections also include missions visible through organizations.
 | `/mission/[all,current]/image/list/[all,important]/` | GET | Aggregate |
 | `/mission/[all,current]/sar/marine/vectors/current/` | GET | Aggregate |
 
+## Current credential
+
+| Path | Methods | Access |
+|---|---|---|
+| `/tokens/current/` | GET | Any scope with read **or** write permission. Header only. Returns scope, resource IDs, flags and expiry for this credential. No browser session access. |
+
 ## Session only
 
 | Path | Methods | Access |
 |---|---|---|
+| `/tokens/settings/` | GET | Account settings and token management |
 | `/tokens/` | GET, POST | Own credentials |
+| `/tokens/revoke-all/` | GET, POST | Preview unrevoked count, then submit `confirm=yes` to revoke all your tokens |
+| `/tokens/{token_id}/rotate/` | GET, POST | Preview expiry. Issue a replacement with `confirm=yes`, `expires` and an Idempotency-Key. Revoke the old token separately. |
 | `/tokens/{token_id}/revoke/` | POST | Own credential |
 | `/organization/` | POST | Create organization |
 | `/` | GET | Mission selector |
