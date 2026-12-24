@@ -293,3 +293,56 @@ class SettingsPageTests(TestCase):
         self.assertIn('csrftoken', response.cookies)
         self.assertNotContains(response, token.key)
         self.assertIn('no-store', response['Cache-Control'])
+
+
+class TokenInfoTests(TestCase):
+    """The discovery exception cannot be used for general reads."""
+
+    def test_organization_restricted_grants(self):
+        """Collection grants retain their organization, admin flag and expiry."""
+        owner = SMMTestUsers().user1
+        organization = Organization.objects.create(name='org', creator=owner)
+        expires = timezone.now() + timedelta(days=1)
+        for scope in (SCOPE_ALL_ASSETS, SCOPE_ALL_MISSIONS):
+            with self.subTest(scope=scope):
+                raw, _ = create_api_token(owner, scope_type=scope, organization=organization,
+                                          can_write=True, can_admin=True, expires=expires)
+                response = self.client.get('/tokens/current/', HTTP_X_API_KEY=raw)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {
+                    'scope_type': scope, 'organization_id': organization.pk, 'mission_id': None, 'asset_id': None,
+                    'can_read': True, 'can_write': True, 'can_admin': True, 'expires': expires.isoformat(),
+                })
+
+    def test_inactive_owner(self):
+        """An inactive account's grant is indistinguishable from an invalid credential."""
+        owner = SMMTestUsers().user1
+        raw, _ = create_api_token(owner)
+        owner.is_active = False
+        owner.save(update_fields=['is_active'])
+        response = self.client.get('/tokens/current/', HTTP_X_API_KEY=raw)
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response['WWW-Authenticate'], 'Bearer')
+        self.assertEqual(response.json(), self.client.get('/tokens/current/', HTTP_X_API_KEY='invalid').json())
+
+    def test_inspection(self):
+        """Only a live header credential can see its own limited metadata."""
+        users = SMMTestUsers()
+        url = '/tokens/current/'
+        mission = MissionFunctions(users).create_mission('Info').get_object()
+        reader, _ = create_api_token(users.user1)
+        writer, token = create_api_token(users.user1, scope_type='mission', mission=mission, can_read=False, can_write=True)
+        self.assertEqual(users.client1.get(url).status_code, 401)
+        self.assertEqual(self.client.get(url, {'token': reader}).status_code, 403)
+        self.assertEqual(self.client.get(url, HTTP_AUTHORIZATION=f'Bearer {reader}').json()['scope_type'], 'global')
+        response = self.client.get(url, HTTP_X_API_KEY=writer)
+        self.assertIn('no-store', response['Cache-Control'])
+        self.assertEqual(response.json(), {
+            'scope_type': 'mission', 'mission_id': mission.pk, 'asset_id': None, 'organization_id': None,
+            'can_read': False, 'can_write': True, 'can_admin': False, 'expires': None,
+        })
+        self.assertEqual(self.client.get('/tokens/', HTTP_X_API_KEY=writer).status_code, 403)
+        self.assertEqual(self.client.post(url, HTTP_X_API_KEY=writer).status_code, 405)
+        for changes in ({'expires': timezone.now()}, {'expires': None, 'revoked': True}):
+            APIToken.objects.filter(pk=token.pk).update(**changes)
+            self.assertEqual(self.client.get(url, HTTP_X_API_KEY=writer).status_code, 401)

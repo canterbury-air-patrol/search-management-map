@@ -1,11 +1,11 @@
 # API token endpoint reference
 
-Every application operation below accepts a signed-in session with normal CSRF checks.
+Except for `GET /tokens/current/`, each operation accepts a signed-in session with normal CSRF checks.
 The scope column describes the additional option of using a token in
 `Authorization: Bearer <secret>` or `X-API-Key: <secret>`. A token acts as its owner.
 [Sign in and use `POST /tokens/`](../README.md#api-tokens) to grant only the required flags.
 
-- GET requires `can_read`. POST, PATCH and DELETE require `can_write`.
+- GET requires `can_read` except on `/tokens/current/`, which also accepts write-only credentials. POST, PATCH and DELETE require `can_write`.
   **Admin** adds `can_admin` to the indicated method. Extra flags are cumulative.
 - **Both** means GET returns HTML by default and JSON with `Accept: application/json`.
   Permissions apply to both. Use the listed methods for application operations.
@@ -152,6 +152,16 @@ Other collections also include missions visible through organizations.
 | `/mission/[all,current]/data/[pois,userlines,userpolygons]/current/` | GET | Aggregate |
 | `/mission/[all,current]/image/list/[all,important]/` | GET | Aggregate |
 | `/mission/[all,current]/sar/marine/vectors/current/` | GET | Aggregate |
+
+## Current credential
+
+| Path | Methods | Access |
+|---|---|---|
+| `/tokens/current/` | GET | Any scope with read **or** write permission. Header only. Returns scope, resource IDs, flags and expiry for this credential. No browser session access. |
+
+The `expires` field is an ISO 8601 timestamp or `null` for no expiry.
+HTTP 401 (`unauthorized`) does not distinguish between an expired,
+revoked or invalid credential and an inactive owner.
 
 ## Session only
 

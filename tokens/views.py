@@ -22,7 +22,7 @@ from assets.models import Asset
 from mission.models import Mission
 from organization.models import Organization
 
-from .helpers import get_api_token
+from .helpers import get_api_token, token_auth_allowed
 from .lifecycle import revoke
 from .models import (
     TokenEvent,
@@ -418,3 +418,25 @@ def token_rotate(request, token_id):
     if 'expires' not in request.POST:
         return _bad_request('Confirm the proposed expiry, using an empty value for the server default')
     return _create_token(request, original)
+
+
+@token_auth_allowed
+@require_GET
+@never_cache
+def token_info(request):
+    """Allow a device to inspect its own grant, including a write-only grant."""
+    token = get_api_token(request)
+    if token is None:
+        response = JsonResponse({'error': 'A token header is required'}, status=401)
+        response['WWW-Authenticate'] = 'Bearer'
+        return response
+    return JsonResponse({
+        'scope_type': token.scope_type,
+        'organization_id': token.organization_id,
+        'mission_id': token.mission_id,
+        'asset_id': token.asset_id,
+        'can_read': token.can_read,
+        'can_write': token.can_write,
+        'can_admin': token.can_admin,
+        'expires': token.expires.isoformat() if token.expires else None,
+    })
