@@ -210,3 +210,19 @@ token has at most seven days left. Messages identify it by name and prefix.
 Each expiry and window gets one recorded reminder. A failed delivery can
 be retried by rerunning the command. A crash between mail acceptance and
 the database commit can result in a duplicate. No scheduler is installed.
+
+## Token retention
+
+Run `python manage.py list_retired_tokens` to inspect expired or revoked
+records. Add `--owner 42` to filter by account ID. Preview cleanup with
+`python manage.py cleanup_tokens --days 90`. Add `--apply` to delete
+matching records for all owners. Choose a retention period of 1 to 36500 whole days.
+
+The cutoff is exclusive and uses revocation time for revoked tokens and
+expiry otherwise. Legacy revocations with no timestamp are retained.
+Cleanup commits up to 500 deletions and their audit events per batch.
+If interrupted, completed batches remain committed. Rerun the command
+to process the remaining eligible tokens.
+
+Cleanup keeps audit events and issuance reservations. Valid retries for
+deleted tokens return HTTP 410.
