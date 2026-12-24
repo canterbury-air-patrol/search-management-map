@@ -195,3 +195,18 @@ This includes tokens deleted when staff remove a user or asset in the admin.
 Events retain selected metadata including names and survive token cleanup.
 Keep secrets out of names. Token values and digests are never copied into
 the history. Existing credentials have no retroactive issuance event.
+
+## Expiry reminders
+
+Configure Django email delivery and `DEFAULT_FROM_EMAIL` in local settings.
+For Django SMTP the command uses a 10-second socket timeout by default.
+Set `EMAIL_TIMEOUT` to a positive finite number of seconds to override it.
+The timeout applies per socket operation. Delivery holds locks on the owner,
+token and any directly scoped organization, so slow mail can delay revocation.
+Failed deliveries report the token ID and exception class on stderr.
+Schedule `python manage.py remind_token_expiry --days 7` daily in the app
+environment. This emails active owners with an email address when a live
+token has at most seven days left. Messages identify it by name and prefix.
+Each expiry and window gets one recorded reminder. A failed delivery can
+be retried by rerunning the command. A crash between mail acceptance and
+the database commit can result in a duplicate. No scheduler is installed.
