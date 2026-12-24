@@ -20,7 +20,9 @@ from mission.models import Mission
 from organization.models import Organization
 
 from .helpers import get_api_token
+from .lifecycle import revoke
 from .models import (
+    TokenEvent,
     APIToken,
     TokenCreation,
     SCOPE_ALLOWED_RESOURCES,
@@ -258,6 +260,10 @@ def _create_token(request):
 
     raw, prefix, key = APIToken.generate()
     token = APIToken.objects.create(key=key, prefix=prefix, owner=request.user, **token_data)
+    TokenEvent.record(token, request.user, 'created', scope=token.scope_type, name=token.name,
+                      mission_id=token.mission_id, organization_id=token.organization_id, asset_id=token.asset_id,
+                      expires=token.expires.isoformat() if token.expires else None,
+                      read=token.can_read, write=token.can_write, admin=token.can_admin)
     if creation is not None:
         creation.token = token
         creation.save(update_fields=['token'])
@@ -310,13 +316,10 @@ def token_revoke(request, token_id):
     if token_id is None:
         return HttpResponseForbidden()
 
-    try:
-        token = APIToken.objects.get(pk=token_id, owner=request.user)
-    except APIToken.DoesNotExist:
+    tokens = APIToken.objects.filter(pk=token_id, owner=request.user)
+    if not tokens.exists():
         return HttpResponseForbidden()
-
-    token.revoked = True
-    token.save(update_fields=['revoked'])
+    revoke(tokens, request.user)
     return JsonResponse({'status': 'revoked'})
 
 
@@ -339,5 +342,5 @@ def token_revoke_all(request):
         return _bad_request('Confirm revocation with confirm=yes')
     with transaction.atomic():
         _lock_owner_tokens(request.user)
-        count = tokens.update(revoked=True)
+        count = revoke(tokens, request.user)
     return JsonResponse({'revoked': count})
