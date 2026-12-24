@@ -160,6 +160,7 @@ Other collections also include missions visible through organizations.
 | `/tokens/settings/` | GET | Account settings and token management |
 | `/tokens/` | GET, POST | Own credentials |
 | `/tokens/revoke-all/` | GET, POST | Preview unrevoked count, then submit `confirm=yes` to revoke all your tokens |
+| `/tokens/{token_id}/rotate/` | GET, POST | Preview expiry. Issue a replacement with `confirm=yes`, `expires` and an Idempotency-Key. Revoke the old token separately. |
 | `/tokens/{token_id}/revoke/` | POST | Own credential |
 | `/organization/` | POST | Create organization |
 | `/` | GET | Mission selector |

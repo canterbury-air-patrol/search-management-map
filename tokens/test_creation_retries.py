@@ -9,6 +9,7 @@ from django.test import Client, TestCase, TransactionTestCase, override_settings
 
 from smm.tests import SMMTestUsers
 
+from . import views
 from .models import APIToken, TokenCreation, TokenEvent
 
 
@@ -177,13 +178,11 @@ class BulkRevocationTests(TestCase):
 class ConcurrentBulkRevocationTests(TransactionTestCase):
     """Account-wide revocation must include credentials still being issued."""
 
-    @skipUnlessDBFeature('has_select_for_update')
-    def test_revocation_waits_for_issuance(self):
-        """A token committed during revocation must not outlive it."""
-        issuer = SMMTestUsers().client1
+    def _revoke_during(self, step, issuer, url, data, **headers):
+        """Revoke everything when an issuing request reaches the given step."""
         revoker = Client()
         revoker.cookies = issuer.cookies.copy()
-        generate = APIToken.generate
+        proceed = getattr(*step)
         revocations = []
 
         def revoke_all():
@@ -193,17 +192,33 @@ class ConcurrentBulkRevocationTests(TransactionTestCase):
                 connections.close_all()
 
         with ThreadPoolExecutor(max_workers=1) as pool:
-            def generate_during_revocation():
+            def proceed_during_revocation(*args):
                 # Issuance is mid-transaction. Without the owner lock,
-                # revocation finishes here and misses the new token.
+                # revocation can finish here and miss the new token.
                 revocations.append(pool.submit(revoke_all))
                 wait(revocations, timeout=1)
-                return generate()
+                return proceed(*args)
 
-            with patch.object(APIToken, 'generate', side_effect=generate_during_revocation):
-                issued = issuer.post('/tokens/', DATA)
+            with patch.object(*step, side_effect=proceed_during_revocation):
+                issued = issuer.post(url, data, **headers)
             revoked = revocations[0].result(timeout=10)
 
         self.assertEqual(issued.status_code, 201)
-        self.assertEqual(revoked.json(), {'revoked': 1})
         self.assertIsNone(APIToken.lookup(issued.json()['token']))
+        return revoked.json()
+
+    @skipUnlessDBFeature('has_select_for_update')
+    def test_revocation_waits_for_issuance(self):
+        """A token committed during revocation must not outlive it."""
+        issuer = SMMTestUsers().client1
+        self.assertEqual(self._revoke_during((APIToken, 'generate'), issuer, '/tokens/', DATA), {'revoked': 1})
+
+    @skipUnlessDBFeature('has_select_for_update')
+    def test_revocation_waits_for_rotation(self):
+        """Rotation must lock the owner before the source to avoid a deadlock."""
+        issuer = SMMTestUsers().client1
+        source = issuer.post('/tokens/', DATA).json()
+        revoked = self._revoke_during((views, '_create_token'), issuer, f"/tokens/{source['id']}/rotate/",
+                                      {'confirm': 'yes', 'expires': ''}, **KEY)
+        self.assertEqual(revoked, {'revoked': 2})
+        self.assertIsNone(APIToken.lookup(source['token']))

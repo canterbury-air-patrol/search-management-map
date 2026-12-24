@@ -116,8 +116,10 @@ An explicit expiry can exceed the default up to the maximum.
 Changing these settings leaves existing credentials unchanged. Explicit
 expiry on retries must still pass the current limit.
 
-Store the returned secret securely. To rotate it, issue a replacement, update
-the client, then revoke the old token.
+Store the returned secret securely. To rotate, select **Rotate**, confirm
+the proposed expiry, update the client and test it before retiring the old token by prefix. A rotation
+uses the same scope and permissions. The proposed lifetime is the shorter
+of the original lifetime and the current default (or maximum).
 
 ### Retrying token creation
 

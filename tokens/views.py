@@ -185,19 +185,19 @@ def _validate_scope_resources(scope_type, resource_ids):
     return None
 
 
-def _validated_token_data(request):
+def _validated_token_data(post):
     """
     Return validated token creation fields or a 400 response.
     """
-    name = request.POST.get('name', '').strip()
+    name = post.get('name', '').strip()
     max_length = APIToken._meta.get_field('name').max_length
     if not 1 <= len(name) <= max_length:
         return None, _bad_request(f'name must be between 1 and {max_length} characters')
 
-    scope_type = request.POST.get('scope_type')
+    scope_type = post.get('scope_type')
     resource_ids = {}
     for field_name, model_class in RESOURCE_MODELS.items():
-        resource_ids[field_name], error = _parse_resource_id(request.POST, field_name, model_class)
+        resource_ids[field_name], error = _parse_resource_id(post, field_name, model_class)
         if error is not None:
             return None, error
 
@@ -205,11 +205,11 @@ def _validated_token_data(request):
     if error is not None:
         return None, error
 
-    expires, error = _parse_expires(request.POST.get('expires'))
+    expires, error = _parse_expires(post.get('expires'))
     if error is not None:
         return None, error
 
-    permissions, error = _parse_permissions(request.POST)
+    permissions, error = _parse_permissions(post)
     if error is not None:
         return None, error
 
@@ -236,14 +236,19 @@ def _lock_owner_tokens(owner):
 
 
 @transaction.atomic
-def _create_token(request):
+def _create_token(request, original=None):
     """Commit the optional retry reservation and its new credential together."""
     retry_key = request.headers.get('Idempotency-Key')
     if retry_key is not None and (not retry_key.strip() or len(retry_key) > 255):
         return _bad_request('Invalid Idempotency-Key')
 
     _lock_owner_tokens(request.user)
-    token_data, error = _validated_token_data(request)
+    post = request.POST
+    if original:
+        if not retry_key:
+            return _bad_request('Rotation requires an Idempotency-Key')
+        post = _rotation_fields(original, post.get('expires'))
+    token_data, error = _validated_token_data(post)
     if error is not None:
         return error
 
@@ -252,6 +257,8 @@ def _create_token(request):
         # The unique owner/key pair serializes concurrent requests. Hash only
         # validated fields so CSRF tokens and form field order do not matter.
         fingerprint = token_data.copy()
+        if original:
+            fingerprint = {'rotates': original.pk, 'expires': None}
         if token_data['expires'] is not None:
             fingerprint['expires'] = token_data['expires'].astimezone(UTC).isoformat()
         payload = json.dumps(fingerprint, sort_keys=True)
@@ -264,16 +271,23 @@ def _create_token(request):
         if not reserved:
             return _retry_response(creation, request_hash)
 
+    return _issue(request.user, token_data, creation, original)
+
+
+def _issue(owner, token_data, creation, original):
+    """Deliver a secret only for a new credential."""
     # Only compute relative defaults after reserving a stable retry fingerprint.
     days = settings.TOKEN_DEFAULT_DAYS or settings.TOKEN_MAX_DAYS
     if token_data["expires"] is None and days:
         token_data["expires"] = timezone.now() + timedelta(days=days)
     raw, prefix, key = APIToken.generate()
-    token = APIToken.objects.create(key=key, prefix=prefix, owner=request.user, **token_data)
-    TokenEvent.record(token, request.user, 'created', scope=token.scope_type, name=token.name,
+    token = APIToken.objects.create(key=key, prefix=prefix, owner=owner, **token_data)
+    TokenEvent.record(token, owner, 'created', scope=token.scope_type, name=token.name,
                       mission_id=token.mission_id, organization_id=token.organization_id, asset_id=token.asset_id,
                       expires=token.expires.isoformat() if token.expires else None,
                       read=token.can_read, write=token.can_write, admin=token.can_admin)
+    if original:
+        TokenEvent.record(original, owner, 'rotated', replacement_id=token.pk)
     if creation is not None:
         creation.token = token
         creation.save(update_fields=['token'])
@@ -368,3 +382,39 @@ def token_settings(request):
         'organization': list(Organization.objects.filter(deleted__isnull=True).values_list('id', 'name')),
     }
     return render(request, 'tokens/settings.html', {'choices': choices})
+
+
+def _rotation_fields(original, expires):
+    """Only expiry may differ from the source configuration."""
+    return {
+        'name': original.name, 'scope_type': original.scope_type, 'expires': expires,
+        'mission_id': original.mission_id, 'asset_id': original.asset_id, 'organization_id': original.organization_id,
+        'can_read': str(original.can_read), 'can_write': str(original.can_write), 'can_admin': str(original.can_admin),
+    }
+
+
+@login_required
+@never_cache
+@transaction.atomic
+def token_rotate(request, token_id):
+    """Preview or issue a replacement. Retire the source separately after cutover."""
+    token_id = _parse_id(token_id, APIToken)
+    _lock_owner_tokens(request.user)
+    original = APIToken.objects.select_for_update().filter(pk=token_id, owner=request.user, revoked=False).first()
+    if not original:
+        return HttpResponseForbidden()
+    if request.method == 'GET':
+        days = settings.TOKEN_DEFAULT_DAYS or settings.TOKEN_MAX_DAYS
+        lifetime = timedelta(days=days) if days else None
+        if original.expires:
+            previous = original.expires - original.created
+            if previous > timedelta(0):
+                lifetime = min(previous, lifetime) if lifetime else previous
+        return JsonResponse({'expires': (timezone.now() + lifetime).isoformat() if lifetime else None})
+    if request.method != 'POST':
+        return HttpResponseNotAllowed(['GET', 'POST'])
+    if request.POST.get('confirm') != 'yes':
+        return _bad_request('Confirm rotation with confirm=yes')
+    if 'expires' not in request.POST:
+        return _bad_request('Confirm the proposed expiry, using an empty value for the server default')
+    return _create_token(request, original)
