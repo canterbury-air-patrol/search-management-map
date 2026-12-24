@@ -5,7 +5,7 @@ from threading import Barrier
 from unittest.mock import patch
 
 from django.db import connections
-from django.test import Client, TestCase, TransactionTestCase, skipUnlessDBFeature
+from django.test import Client, TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 
 from smm.tests import SMMTestUsers
 
@@ -41,6 +41,7 @@ class TokenRetryTests(TestCase):
         self.assertEqual(TokenEvent.objects.filter(action="created").count(), 1)
         self.assertEqual(APIToken.objects.count(), 1)
 
+    @override_settings(TOKEN_MAX_DAYS=None)
     def test_equivalent_expiry_offsets(self):
         """Only a change in the expiry instant should cause a conflict."""
         first = self.post('/tokens/', dict(DATA, expires='2099-01-01T12:00:00+13:00'), **KEY)

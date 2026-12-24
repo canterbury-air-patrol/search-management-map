@@ -101,7 +101,17 @@ resource access. A timestamp alone cannot confirm that an operation succeeded.
 
 Tokens default to read access only. Set `can_read`, `can_write` and `can_admin`
 explicitly as needed. Admin requires write. Set `expires` to a future ISO 8601
-timestamp with an offset. Omitting it creates a token without an expiry.
+timestamp with an offset. If omitted, the server uses its configured default or maximum.
+
+Set `TOKEN_DEFAULT_DAYS` and `TOKEN_MAX_DAYS` in the server environment
+to whole days from 1 through 36500 using only ASCII digits (no signs,
+spaces or separators). The default cannot exceed the maximum.
+When you omit `expires`, the server uses `TOKEN_DEFAULT_DAYS` if set,
+otherwise `TOKEN_MAX_DAYS`. With neither set, the token never expires.
+An explicit expiry can exceed the default up to the maximum.
+Changing these settings leaves existing credentials unchanged. Explicit
+expiry on retries must still pass the current limit.
+
 Store the returned secret securely. To rotate it, issue a replacement, update
 the client, then revoke the old token.
 
@@ -150,6 +160,9 @@ both the mission and asset must be linked to that organization. With
 Use a header when possible. Only the mission KML feeds for searches, points,
 lines and polygons accept `?token=…`. These URL tokens must be read-only,
 scoped to the specific mission and expire within seven days of creation.
+This includes tokens issued without an explicit expiry when the server
+assigns a lifetime of seven days or less. Setting a short default or
+maximum can therefore make new read-only mission tokens usable in URLs.
 URLs may be saved in history and logs. Redact the token parameter in access
 logs and avoid sharing authenticated URLs.
 

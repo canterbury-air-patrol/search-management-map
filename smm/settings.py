@@ -5,6 +5,7 @@ Django settings for smm project.
 import os
 
 from django.core.exceptions import ImproperlyConfigured
+from tokens.policy import lifetime_days
 
 # Import other settings
 from smm.local_settings import *
@@ -144,3 +145,5 @@ if SECURE_SSL:
         raise ImproperlyConfigured('SECURE_HSTS_SECONDS must be an integer number of seconds') from exc
     SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
     SECURE_HSTS_PRELOAD = SECURE_HSTS_SECONDS > 0
+
+TOKEN_DEFAULT_DAYS, TOKEN_MAX_DAYS = lifetime_days(os.environ)

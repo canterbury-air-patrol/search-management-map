@@ -4,7 +4,7 @@ Tests for token authentication on KML endpoints.
 
 from datetime import timedelta
 
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from mission.tests import MissionFunctions
@@ -112,6 +112,18 @@ class KMLTokenAuthTestCase(TestCase):
                 self.assertEqual(response['Content-Type'], 'application/vnd.google-earth.kml+xml')
                 self.assertEqual(response['Cache-Control'], 'no-store')
                 self.assertEqual(response['Referrer-Policy'], 'no-referrer')
+
+    def test_kml_query_token_with_automatic_expiry(self):
+        """The seven-day URL limit also applies when the server chooses expiry."""
+        path = self.kml_paths(self.mission)[0]
+        fields = {'name': 'feed', 'scope_type': SCOPE_MISSION, 'mission_id': self.mission.mission_pk}
+        for default, maximum, status in ((7, None, 200), (None, 7, 200), (8, None, 403)):
+            with self.subTest(default=default, maximum=maximum):
+                with override_settings(TOKEN_DEFAULT_DAYS=default, TOKEN_MAX_DAYS=maximum):
+                    issued = self.smm.client1.post('/tokens/', fields)
+                self.assertEqual(issued.status_code, 201)
+                response = self.client.get(path, {'token': issued.json()['token']})
+                self.assertEqual(response.status_code, status)
 
     def test_kml_endpoints_reject_other_mission_token(self):
         """

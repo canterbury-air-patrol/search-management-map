@@ -7,7 +7,7 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.db import connection, connections, transaction
-from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
+from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 
 from assets.models import Asset, AssetType
 from smm.tests import SMMTestUsers
@@ -28,6 +28,7 @@ class TokenEventTests(TestCase):
         self.staff.save()
         self.raw, self.token = create_api_token(self.owner)
 
+    @override_settings(TOKEN_DEFAULT_DAYS=None, TOKEN_MAX_DAYS=None)
     def test_issue_metadata(self):
         """Only allow selected metadata to survive credential cleanup."""
         self.users.client1.post("/tokens/", {"name": "device", "scope_type": "global"})
