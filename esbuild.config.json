@@ -1,6 +1,7 @@
 {
     "entryPoints": [
         "frontend/map.tsx",
+        "frontend/user/settings.tsx",
         "frontend/marinesac.tsx",
         "frontend/marinevectors.tsx",
         "frontend/pretty.tsx",

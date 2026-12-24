@@ -77,6 +77,10 @@ when the name matches an existing one.
 
 ## API tokens
 
+Open **API tokens** in the navigation bar to manage credentials. Use
+**Revoke all** to review the affected count before disconnecting every
+device and feed on your account. Your browser session stays signed in.
+
 Run `python manage.py migrate` after upgrading. Sign in to manage your own
 tokens. Use the session cookie and ordinary Django CSRF protection for POSTs.
 Token management accepts form data and requires a session.
