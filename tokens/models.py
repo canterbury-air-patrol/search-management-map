@@ -92,6 +92,7 @@ class APIToken(models.Model):
     key = models.CharField(max_length=64, unique=True)
     prefix = models.CharField(max_length=TOKEN_PREFIX_LENGTH)
     name = models.CharField(max_length=255)
+    description = models.CharField(max_length=500, blank=True, default="")
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='api_tokens')
     created = models.DateTimeField(auto_now_add=True)
     expires = models.DateTimeField(null=True, blank=True)

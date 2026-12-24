@@ -1,5 +1,7 @@
 """Retry guarantees for session-authenticated credential creation."""
 
+import hashlib
+import json
 from concurrent.futures import ThreadPoolExecutor, wait
 from threading import Barrier
 from unittest.mock import patch
@@ -222,3 +224,31 @@ class ConcurrentBulkRevocationTests(TransactionTestCase):
                                       {'confirm': 'yes', 'expires': ''}, **KEY)
         self.assertEqual(revoked, {'revoked': 2})
         self.assertIsNone(APIToken.lookup(source['token']))
+
+
+class DescriptionTests(TestCase):
+    """Enforce operational description bounds and preserve old retry hashes."""
+
+    def test_description(self):
+        """Normalize before comparing and return literal Unicode as metadata."""
+        client = SMMTestUsers().client1
+        for invalid in ('x' * 501, 'device\x00'):
+            self.assertEqual(client.post('/tokens/', dict(DATA, description=invalid), **KEY).status_code, 400)
+        text = 'Ōtautahi <boat> ' + '船' * 484
+        self.assertEqual(len(text), 500)
+        result = client.post('/tokens/', dict(DATA, description=' ' + text + ' '), **KEY)
+        self.assertEqual(result.json()['description'], text)
+        self.assertEqual(client.get('/tokens/').json()['tokens'][0]['description'], text)
+        self.assertEqual(client.post('/tokens/', dict(DATA, description=text), **KEY).status_code, 200)
+        self.assertEqual(client.post('/tokens/', DATA, **KEY).status_code, 409)
+        self.assertEqual(APIToken.objects.count(), 1)
+
+    def test_blank_and_omitted(self):
+        """A blank value remains equivalent to not submitting a description."""
+        post = SMMTestUsers().client1.post
+        self.assertEqual(post('/tokens/', DATA, **KEY).json()['description'], '')
+        self.assertEqual(post('/tokens/', dict(DATA, description='  '), **KEY).status_code, 200)
+        legacy = {**DATA, 'asset_id': None, 'mission_id': None, 'organization_id': None, 'expires': None,
+                  'can_read': True, 'can_write': False, 'can_admin': False}
+        digest = hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()
+        self.assertEqual(TokenCreation.objects.get().request_hash, digest)
