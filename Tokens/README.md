@@ -4,20 +4,61 @@ title: API tokens
 ---
 # API tokens
 
-Use a separate token for each device or integration so you can revoke one
-credential without interrupting the others. Check the
-[endpoint and permission reference](Endpoints.html) before choosing a scope.
+Use a separate token for each tracker, script or GIS feed. This lets you
+disconnect one client without interrupting the rest.
 
-## Issue and manage tokens
+## Connect a device
 
-Sign in to manage your own tokens. Send form data using your session
-cookie and Django’s CSRF protection. A token cannot manage other tokens.
+1. Sign in and open **API tokens** in the main navigation bar.
+2. Enter a name and an optional description of up to 500 characters, such as the device location.
+   Keep credentials and personal details out of both fields.
+3. Choose the narrowest [scope and permissions](Endpoints.html) the device
+   needs. Select a resource or enter its ID. For a tracker that only reports
+   positions, choose **One asset**, enable **Write** and clear **Read**.
+4. Choose a local expiry time, or leave it blank to use the server policy.
+   If no default or maximum is configured, a blank expiry lasts until revocation.
+5. Select **Create token** and copy the secret to the device’s secure storage.
+   It appears only once. Use HTTPS for every request.
+
+The table shows the prefix so you can identify the token without exposing
+its secret. **Never used** means the server has no recorded authentication.
+The last-used time updates at most once per minute. It can update even if
+the server then denies access to a resource.
+
+## Replace or disconnect a device
+
+Choose **Rotate** and check the proposed expiry. The replacement keeps
+the original scope and permissions. Its proposed lifetime is the shorter
+of the original lifetime and the server default or maximum, when available.
+Update the device, verify it works, then retire the old prefix. Until then,
+the original remains usable unless it expires or is revoked.
+
+If the connection drops, retry with the same fields in the same page.
+If the server already issued a token, the retry identifies it without
+showing the secret again. Revoke the lost credential and issue a replacement.
+
+For a lost device, select **Revoke** and confirm its name and prefix. For
+an account-wide incident, **Revoke all** previews the unrevoked count.
+Confirming disconnects all clients and feeds using your tokens. You stay
+signed in and can issue replacements.
+
+## Integrate with the API
+
+Browse the [endpoint reference](Endpoints.html).
+Administrators can configure [lifetime limits, reminders and retention](Operations.html).
+
+Token management requires your signed-in session and Django CSRF
+protection. Send form data for POST requests.
 
 | Request | Result |
 | --- | --- |
 | `POST /tokens/` | Creates a token and returns its secret once in the `token` field |
 | `GET /tokens/` | Lists metadata including ID, prefix, scope, expiry, last use and revocation |
 | `POST /tokens/<id>/revoke/` | Revokes the token |
+| `GET /tokens/revoke-all/` | Previews the number of credentials that will be revoked |
+| `POST /tokens/revoke-all/` | Revokes all your tokens with `confirm=yes` |
+| `GET /tokens/<id>/rotate/` | Proposes an expiry for the replacement |
+| `POST /tokens/<id>/rotate/` | Issues a replacement without revoking the original |
 
 Supply a `name` and a `scope_type`. There is no default scope. Choose the
 smallest applicable scope. Use `mission` with `mission_id`, `asset` with
@@ -27,15 +68,12 @@ smallest applicable scope. Use `mission` with `mission_id`, `asset` with
 Use `global` only when the client needs access across resource types.
 Every scope remains subject to the owner's permissions.
 
-A null `last_used` means the token has never authenticated. The server
-refreshes this timestamp at most once per minute, before the view checks
-resource access. A timestamp alone cannot confirm that an operation succeeded.
-
-Tokens default to read access only. Set `can_read`, `can_write` and `can_admin`
-explicitly as needed. Admin requires write. Set `expires` to a future ISO 8601
-timestamp with an offset. Omitting it creates a token without an expiry.
-Store the returned secret securely. To rotate it, issue a replacement, update
-the client, then revoke the old token.
+Read access defaults to true. Write and admin default to false. Admin
+requires write. Use an ISO 8601 timestamp with an offset for `expires`.
+For rotation, GET the proposal, then POST `confirm=yes`, the proposed
+`expires` (empty for no proposal) and a unique `Idempotency-Key` header.
+If the request times out, repeat the POST with the same expiry and key.
+A fresh proposal can change the expiry and cause HTTP 409 on retry.
 
 ### Example request
 
@@ -105,3 +143,21 @@ lines and polygons accept `?token=…`. These URL tokens must be read-only,
 scoped to the specific mission and expire within seven days of creation.
 URLs may be saved in history and logs. Redact the token parameter in access
 logs and avoid sharing authenticated URLs.
+
+## API errors
+
+Token requests and token management endpoints return JSON errors with
+`code`, a human-readable `message` and optional field details in `errors`.
+The legacy `error` string mirrors `message`. Use HTTP status and `code`
+for control flow. Common codes are `bad_request` (400), `unauthorized` (401),
+`forbidden` (403), `not_found` (404), `method_not_allowed` (405),
+`conflict` (409) and `gone` (410). Invalid credentials return a Bearer
+challenge. Browser sessions still follow the normal login redirect.
+
+## Inspecting a credential
+
+Send `GET /tokens/current/` with a Bearer or X-API-Key header. Devices
+can use read or write access, including write-only credentials. The
+response lists only this token’s scope, resource IDs, permission flags
+and expiry. These are upper bounds. The owner’s current roles, active
+assignments and organization links still determine access.
