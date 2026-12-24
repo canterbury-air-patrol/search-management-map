@@ -1,5 +1,9 @@
-"""Tests for token scope enforcement on image aggregate endpoints."""
+"""Tests for token scope enforcement on image downloads and aggregates."""
 # pylint: disable=duplicate-code
+
+from contextlib import chdir
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from django.contrib.gis.geos import Point
 from django.test import TestCase
@@ -17,7 +21,7 @@ from .test_helpers import create_api_token
 
 
 class TokenImageScopeTestCase(TestCase):
-    """Tests for token access to cross-mission image endpoints."""
+    """Tests for token access to images across missions."""
 
     def setUp(self):
         self.smm = SMMTestUsers()
@@ -65,6 +69,26 @@ class TokenImageScopeTestCase(TestCase):
         response = self.client.get(url, **headers)
         self.assertEqual(response.status_code, 200)
         return [feature['properties']['pk'] for feature in response.json()['features']]
+
+    def test_downloads_require_matching_mission_and_membership(self):
+        """Use isolated files so a test image ID cannot overwrite an upload."""
+        image_id = self.add_image(self.mission)
+        mission = self.mission.get_object()
+        allowed = self.bearer(SCOPE_MISSION, mission=mission)
+        other = self.bearer(SCOPE_MISSION, mission=self.other.get_object())
+        outsider, _ = create_api_token(self.smm.user2, scope_type=SCOPE_MISSION, mission=mission)
+        with TemporaryDirectory() as directory, chdir(directory):
+            for kind in ('full', 'thumbnail'):
+                path = Path('images', kind, f'{image_id}.data')
+                path.parent.mkdir(parents=True)
+                path.write_bytes(kind.encode())
+                url = f'/image/{image_id}/{kind}/'
+                with self.subTest(kind=kind):
+                    self.assertEqual(self.client.get(url, **other).status_code, 403)
+                    self.assertEqual(self.client.get(url, HTTP_X_API_KEY=outsider).status_code, 404)
+                    for response in (self.client.get(url, **allowed), self.smm.client1.get(url)):
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(b''.join(response.streaming_content), kind.encode())
 
     def test_organization_token_only_reads_actively_linked_missions(self):
         """Other memberships and removed links cannot expand the token's scope."""

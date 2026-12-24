@@ -46,6 +46,14 @@ def create_api_token(owner, **kwargs):
     return raw, token
 
 
+def denied_mission_writers(users, mission, other_mission):
+    """Pair credentials with expected failures for writes to an existing object."""
+    reader, _ = create_api_token(users.user1, scope_type=SCOPE_MISSION, mission=mission)
+    other, _ = create_api_token(users.user1, scope_type=SCOPE_MISSION, mission=other_mission, can_write=True)
+    outsider, _ = create_api_token(users.user2, scope_type=SCOPE_MISSION, mission=mission, can_write=True)
+    return (('read only', reader, 403), ('wrong mission', other, 403), ('nonmember', outsider, 404))
+
+
 class TokenHelperTestCase(SimpleTestCase):
     # pylint: disable=too-many-public-methods
     """
