@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Container, Form, Table } from 'react-bootstrap'
 
-import { smmGetJSON, smmPost } from '../ajax'
+import { HttpError, smmGetJSON, smmPost } from '../ajax'
 import { formatLocalDateTime } from '../format'
 import { SMMTopBar } from '../menu/topbar'
 
@@ -119,6 +119,8 @@ export function TokenSettings({ choices }: { choices: Choices }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [formId, setFormId] = useState(0)
+  const rotationsRef = useRef(new Map<string, URLSearchParams>())
+  const [previous, setPrevious] = useState<Token>()
   const pendingRef = useRef(new Map<string, string>())
 
   function refresh() {
@@ -134,9 +136,9 @@ export function TokenSettings({ choices }: { choices: Choices }) {
     return () => clearInterval(timer)
   }, [])
 
-  async function submit(action: 'issue' | 'revoke-all' | number, data: URLSearchParams) {
+  async function submit(action: 'issue' | 'revoke-all' | number, data: URLSearchParams, source?: Token) {
     const issue = action === 'issue'
-    const url = issue ? '/tokens/' : action === 'revoke-all' ? '/tokens/revoke-all/' : '/tokens/' + action + '/revoke/'
+    const url = source ? rotationUrl(source) : issue ? '/tokens/' : action === 'revoke-all' ? '/tokens/revoke-all/' : '/tokens/' + action + '/revoke/'
     setBusy(true)
     setError('')
     let message = ''
@@ -162,13 +164,46 @@ export function TokenSettings({ choices }: { choices: Choices }) {
       if (issue) {
         if (!result.id) throw new Error()
         pendingRef.current.delete(body)
+        rotationsRef.current.delete(url)
+        setPrevious(source)
         setIssued(result)
-        if (result.token) setFormId((id) => id + 1)
+        if (result.token && !source) setFormId((id) => id + 1)
       } else if (action === 'revoke-all' || action === issued?.id) setIssued(undefined)
+      else if (action === previous?.id) setPrevious(undefined)
       await refresh()
-    } catch {
+    } catch (failure) {
+      // A gateway can return JSON even when issuance committed. Keep the exact proposal for retries.
+      if (source) {
+        if (failure instanceof HttpError && [400, 409, 410].includes(failure.status)) rotationsRef.current.delete(url)
+        else message = ''
+      }
       setError(message || (issue ? 'No confirmation received. Retry with the same fields to avoid a duplicate.' : 'Could not revoke. Refresh to verify the current status.'))
       if (issue && !message) await refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function rotationUrl(token: Token) {
+    return '/tokens/' + token.id + '/rotate/'
+  }
+
+  async function rotate(token: Token) {
+    const url = rotationUrl(token)
+    setBusy(true)
+    try {
+      let data = rotationsRef.current.get(url)
+      if (!data) {
+        const preview = await smmGetJSON<{ expires: string | null }>(url)
+        data = new URLSearchParams({ confirm: 'yes', expires: preview.expires ?? '' })
+      }
+      const expiry = formatLocalDateTime(data.get('expires')) || 'no expiry'
+      if (window.confirm('Replace ' + token.name + ' (' + token.prefix + ') with the same permissions and ' + expiry + '? Revoke the original separately after testing.')) {
+        rotationsRef.current.set(url, data)
+        await submit('issue', data, token)
+      }
+    } catch {
+      setError('Could not preview rotation. Refresh and try again.')
     } finally {
       setBusy(false)
     }
@@ -210,8 +245,16 @@ export function TokenSettings({ choices }: { choices: Choices }) {
                     Revoke before replacing
                   </Button>
                 )}{' '}
-                Submit the form again for a replacement.
+                {previous ? 'Choose Rotate on the original token again for a replacement.' : 'Submit the form again for a replacement.'}
               </>
+            )}
+            {previous && issued.token && (
+              <p>
+                Verify the new token on your device, then{' '}
+                <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => revoke(previous)}>
+                  Retire {previous.prefix}
+                </Button>
+              </p>
             )}
           </Alert>
         )}
@@ -266,9 +309,14 @@ export function TokenSettings({ choices }: { choices: Choices }) {
                   <td>{token.revoked ? 'Revoked' : token.expires && Date.parse(token.expires) <= now ? 'Expired' : 'Active'}</td>
                   <td>
                     {!token.revoked && (
-                      <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => revoke(token)}>
-                        Revoke
-                      </Button>
+                      <>
+                        <Button size="sm" variant="outline-primary" className="me-2" disabled={busy} onClick={() => void rotate(token)}>
+                          Rotate
+                        </Button>
+                        <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => revoke(token)}>
+                          Revoke
+                        </Button>
+                      </>
                     )}
                   </td>
                 </tr>

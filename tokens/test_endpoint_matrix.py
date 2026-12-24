@@ -31,9 +31,9 @@ def supported_methods(match, url):
     if response.status_code == 405:
         return {method.strip() for method in response['Allow'].split(',')}
 
-    # Legacy views without a method guard can accept extra verbs. Only
-    # include the operations supported by the application.
-    if match.url_name in ('find_next_search', 'upload_typhoonh_data'):
+    # Rotation checks ownership before the method. Legacy views can accept
+    # extra verbs. Include only supported operations for these views.
+    if match.url_name in ('find_next_search', 'upload_typhoonh_data', 'token_rotate'):
         return {'GET', 'POST'}
     if match.url_name in QUERY_STRING_TOKEN_URL_NAMES:
         return {'GET', 'HEAD'}

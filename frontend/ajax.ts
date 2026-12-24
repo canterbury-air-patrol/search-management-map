@@ -30,6 +30,15 @@ function appendQueryString(url: string, data?: RequestData): string {
   return `${url}${url.includes('?') ? '&' : '?'}${qs}`
 }
 
+export class HttpError extends Error {
+  readonly status: number
+
+  constructor(status: number) {
+    super(`HTTP ${status}`)
+    this.status = status
+  }
+}
+
 function request<T>(
   url: string,
   options: RequestInit,
@@ -53,7 +62,7 @@ function request<T>(
           /* ignore parse failure */
         }
         error?.(body)
-        throw new Error(`HTTP ${r.status}`)
+        throw new HttpError(r.status)
       }
       return parse(r)
     })
