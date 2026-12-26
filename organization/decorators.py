@@ -156,7 +156,10 @@ def asset_id_in_get_post(view_func):
             asset_id = request.POST.get('asset_id')
         else:
             return HttpResponseNotAllowed(['GET', 'POST'])
-        asset = get_object_or_404(Asset, pk=asset_id)
+        try:
+            asset = Asset.objects.get(pk=asset_id)
+        except (Asset.DoesNotExist, ValueError, OverflowError):
+            return HttpResponseForbidden("Invalid asset ID")
         if not user_can_operate_asset(request.user, asset):
             return HttpResponseForbidden("Wrong User for Asset")
         forbidden = token_forbidden_response(

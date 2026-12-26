@@ -88,6 +88,17 @@ class SearchViewsAdditionalTest(TestCase):
         resp = check_search_state(search, 'complete', self.asset1)
         self.assertEqual(resp.status_code, 403)
 
+    def test_find_next_search_invalid_asset(self):
+        """Invalid assets return 403 even when there are no searches."""
+        for method in ('get', 'post'):
+            for asset_id in (None, '', 'invalid', -1, 2**64):
+                with self.subTest(method=method, asset_id=asset_id):
+                    data = {'latitude': -43.5, 'longitude': 172.5}
+                    if asset_id is not None:
+                        data['asset_id'] = asset_id
+                    response = getattr(self.smm.client1, method)('/search/find/closest/', data=data)
+                    self.assertEqual(response.status_code, 403)
+
     def test_find_next_search_no_search_and_invalid_lat(self):
         """find_next_search returns 404 when no searches exist and 400 for invalid coords."""
         # no searches exist -> should return 404
