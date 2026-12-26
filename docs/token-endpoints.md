@@ -127,7 +127,8 @@ Choose one literal alternative in square brackets. For example,
 |---|---|---|---|
 | `/mission/{mission_id}/search/[notstarted,inprogress,completed]/` | GET | Mission | Search list |
 | `/mission/{mission_id}/search/[notstarted,inprogress,completed]/kml/` | GET, HEAD | Mission | KML |
-| `/search/{search_id}/` | GET, DELETE | Mission | Both, deletion subject to search state |
+| `/search/{search_id}/` | GET | Mission or Asset | Both for mission members. An asset operator with an Asset token can request JSON for the search the asset is conducting while actively assigned to its mission. |
+| `/search/{search_id}/` | DELETE | Mission | Deletion subject to search state |
 | `/search/{search_id}/queue/` | POST, DELETE | Mission | Open. A selected asset must be actively assigned when queuing. |
 | `/search/{search_id}/abandon/` | POST | Mission | Open, command rights for the searching asset |
 | `/search/{search_id}/begin/` | POST | Asset | Operator, active assignment to the search’s open mission |

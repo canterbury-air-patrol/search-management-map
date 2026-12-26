@@ -9,13 +9,13 @@ from django.utils import timezone
 
 from assets.tests import AssetsHelpers
 from data.models import GeoTimeLabel
-from mission.models import MissionOrganization
+from mission.models import MissionAsset, MissionOrganization
 from mission.tests import MissionFunctions
 from organization.models import Organization
 from smm.tests import SMMTestUsers
 from search.models import Search
 
-from .models import SCOPE_ALL_MISSIONS, SCOPE_MISSION
+from .models import SCOPE_ALL_MISSIONS, SCOPE_ASSET, SCOPE_MISSION
 from .test_helpers import create_api_token, denied_mission_writers
 
 
@@ -172,6 +172,46 @@ class TokenSearchScopeTestCase(TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(Search.objects.count(), 0)
+
+    def test_asset_operator_reads_only_current_search_without_mission_membership(self):
+        """An asset can fetch its waypoints until the assignment or search ends."""
+        asset = self.assets.create_asset(asset_type=self.asset_type, owner=self.smm.user2)
+        assignment = MissionAsset.objects.create(mission=self.poi.mission, asset=asset, creator=self.smm.user1)
+        raw, _ = create_api_token(self.smm.user2, scope_type=SCOPE_ASSET, asset=asset, can_write=True)
+        headers = dict(self.bearer(raw), HTTP_ACCEPT='application/json')
+        saved = self.smm.client1.post('/search/sector/create/', self.sector_data(self.poi))
+        feature = self.assert_search_feature(saved)
+        url = f"/search/{feature['id']}/"
+        self.assertIn(self.client.get(url, **headers).status_code, (403, 404))
+        self.assertEqual(self.client.post(url + 'begin/', {'asset_id': asset.pk}, **headers).status_code, 200)
+        self.assertEqual(self.assert_search_feature(self.client.get(url, **headers))['geometry'], feature['geometry'])
+        other = self.assets.create_asset(name='Other', asset_type=self.asset_type, owner=self.smm.user2)
+        wrong, _ = create_api_token(self.smm.user2, scope_type=SCOPE_ASSET, asset=other)
+        self.assertIn(self.client.get(url, HTTP_ACCEPT='application/json', **self.bearer(wrong)).status_code, (403, 404))
+        self.assertIn(self.client.get(url, **self.bearer(raw)).status_code, (403, 404))
+        self.assertIn(self.client.delete(url, **headers).status_code, (403, 404))
+
+        assignment.removed = timezone.now()
+        assignment.save()
+        self.assertIn(self.client.get(url, **headers).status_code, (403, 404))
+        assignment.removed = None
+        assignment.save()
+        self.assertEqual(self.client.post(url + 'finished/', {'asset_id': asset.pk}, **headers).status_code, 200)
+        self.assertIn(self.client.get(url, **headers).status_code, (403, 404))
+
+    def test_search_route_requires_read_permission_and_operator_rights(self):
+        """A matching asset scope alone cannot grant access to search geometry."""
+        asset = self.assets.create_asset(asset_type=self.asset_type, owner=self.smm.user2)
+        MissionAsset.objects.create(mission=self.poi.mission, asset=asset, creator=self.smm.user1)
+        search_id = self.create_search_pair(None, None)[0]
+        Search.objects.get(pk=search_id).set_inprogress_by(asset, self.smm.user2)
+        reader, _ = create_api_token(self.smm.user2, scope_type=SCOPE_ASSET, asset=asset)
+        writer, _ = create_api_token(self.smm.user2, scope_type=SCOPE_ASSET, asset=asset, can_read=False, can_write=True)
+        member, _ = create_api_token(self.smm.user1, scope_type=SCOPE_MISSION, mission=self.poi.mission)
+        nonoperator, _ = create_api_token(self.smm.user1, scope_type=SCOPE_ASSET, asset=asset)
+        for token, expected in ((reader, 200), (writer, 403), (member, 200), (nonoperator, 403)):
+            response = self.client.get(f'/search/{search_id}/', HTTP_ACCEPT='application/json', **self.bearer(token))
+            self.assertEqual(response.status_code, expected)
 
     def test_queue_changes_require_write_access_to_search_mission(self):
         """Denied queue and unqueue requests must leave the stored state intact."""

@@ -35,7 +35,7 @@ from django.views import View
 from django.views.decorators.http import require_http_methods, require_POST
 
 from assets.models import AssetType, Asset
-from organization.decorators import asset_id_in_get_post, asset_is_operator
+from organization.decorators import asset_id_in_get_post, asset_is_operator, user_can_operate_asset
 from data.decorators import data_get_mission_id
 from data.models import GeoTimeLabel
 from data.view_helpers import to_kml, to_geojson
@@ -581,24 +581,42 @@ class PolygonCreepingLineSearchCreateView(View):
 
 @method_decorator(login_required, name="dispatch")
 @method_decorator(search_from_id, name="dispatch")
-@method_decorator(data_get_mission_id(arg_name='search'), name="dispatch")
-@method_decorator(mission_is_member, name="dispatch")
+@method_decorator(token_auth_allowed, name="dispatch")
 class SearchView(View):
     """
     View of a specific search
     """
-    def as_json(self, request, search):
-        """
-        Return this search as a json object
-        """
-        return to_geojson(Search, [search])
+    def dispatch(self, request, *args, **kwargs):
+        """Allow the conducting asset to retrieve its route without mission membership."""
+        search = kwargs['search']
+        wants_json = 'application/json' in request.headers.get('Accept', '')
+        if request.method in ('GET', 'HEAD') and wants_json and self.can_read_route(request, search):
+            return to_geojson(Search, [search])
+        return self.mission_dispatch(request, *args, mission_id=search.mission_id, **kwargs)
+
+    @staticmethod
+    def can_read_route(request, search):
+        """Check current operator rights and assignment even for previously issued tokens."""
+        if get_api_token(request) is None or not token_allows_read(request):
+            return False
+        asset = search.inprogress_by
+        if asset is None or search_terminal_state(search) is not None:
+            return False
+        if not check_token_scope(request, asset=asset) or not user_can_operate_asset(request.user, asset):
+            return False
+        return MissionAsset.objects.filter(asset=asset, mission_id=search.mission_id, removed__isnull=True).exists()
+
+    @method_decorator(mission_is_member)
+    def mission_dispatch(self, request, *args, **kwargs):
+        """Retain mission authorization for all other requests."""
+        return super().dispatch(request, *args, **kwargs)
 
     def get(self, request, search, mission_user):
         """
         Show the search details
         """
         if "application/json" in request.META.get('HTTP_ACCEPT', ''):
-            return self.as_json(request, search)
+            return to_geojson(Search, [search])
         return render(request, 'search/search_details.html', {'searchId': search.pk, 'missionId': mission_user.mission.pk})
 
     def delete(self, request, search, mission_user):
