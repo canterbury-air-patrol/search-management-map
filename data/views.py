@@ -33,79 +33,88 @@ from .forms import UploadTyphoonData
 from .view_helpers import to_geojson, to_kml, point_label_make, user_polygon_make, user_line_make, geotimelabel_replace
 
 
-@login_required
-@mission_is_member
-def assets_position_latest(request, mission_user):
-    """
-    Get the last position of each of the know assets
-    """
-    positions = AssetPointTime.objects.filter(
-        mission=mission_user.mission
-    ).order_by('asset', '-created_at').distinct('asset')
-    return to_geojson(AssetPointTime, positions)
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_member, name="dispatch")
+class AssetsPositionLatestView(View):
+    """Latest asset positions in one mission."""
+
+    def get(self, request, mission_user):
+        """
+        Get the last position of each known asset
+        """
+        positions = AssetPointTime.objects.filter(
+            mission=mission_user.mission
+        ).order_by('asset', '-created_at').distinct('asset')
+        return to_geojson(AssetPointTime, positions)
 
 
-@cross_mission_read
-def assets_position_latest_user(request, current_only):
-    """
-    Get the last position of each of the know assets from all missions
-    """
-    points = AssetPointTime.objects
-    if current_only:
-        points = points.filter(mission__closed__isnull=True)
-    positions = points.filter(
-        mission__missionuser__user=request.user
-    )
-    positions = restrict_to_token_organization(request, positions)
-    positions = positions.order_by('asset', '-created_at').distinct('asset')
-    return to_geojson(AssetPointTime, positions)
+@method_decorator(cross_mission_read, name="dispatch")
+class AssetsPositionLatestUserView(View):
+    """Latest asset positions across visible missions."""
+
+    def get(self, request, current_only):
+        """
+        Get the last position of each known asset from all missions
+        """
+        points = AssetPointTime.objects
+        if current_only:
+            points = points.filter(mission__closed__isnull=True)
+        positions = points.filter(
+            mission__missionuser__user=request.user
+        )
+        positions = restrict_to_token_organization(request, positions)
+        positions = positions.order_by('asset', '-created_at').distinct('asset')
+        return to_geojson(AssetPointTime, positions)
 
 
-@require_POST
-@login_required
-@asset_is_recorder
-def asset_record_position(request, asset):
-    """
-    Record the current position of an asset.
+@method_decorator(require_POST, name="dispatch")
+@method_decorator(login_required, name="dispatch")
+@method_decorator(asset_is_recorder, name="dispatch")
+class AssetRecordPositionView(View):
+    """Record a position for a single asset."""
 
-    The owner or an authorized recorder can POST using a session or a
-    write-enabled token in the Authorization or X-API-Key header.
-    Query-string tokens are accepted only on designated KML routes.
+    def post(self, request, asset):
+        """
+        Record the current position of an asset.
 
-    Return the last command that applies to an object
-    """
-    lat = request.POST.get('lat')
-    lon = request.POST.get('lon')
-    fix = request.POST.get('fix')
-    alt = request.POST.get('alt')
-    heading = request.POST.get('heading')
+        The owner or an authorized recorder can POST using a session or a
+        write-enabled token in the Authorization or X-API-Key header.
+        Query-string tokens are accepted only on designated KML routes.
 
-    point = None
-    with contextlib.suppress(ValueError, TypeError):
-        point = Point(float(lon), float(lat))
-    try:
-        fix = int(fix)
-    except (TypeError, ValueError):
-        fix = None
-    try:
-        heading = int(heading)
-    except (TypeError, ValueError):
-        heading = None
-    try:
-        alt = float(alt)
-    except (TypeError, ValueError):
-        alt = None
+        Return the last command that applies to an object
+        """
+        lat = request.POST.get('lat')
+        lon = request.POST.get('lon')
+        fix = request.POST.get('fix')
+        alt = request.POST.get('alt')
+        heading = request.POST.get('heading')
 
-    mission_asset = mission_asset_get(asset)
-    if mission_asset is not None:
-        if point:
-            AssetPointTime(asset=asset, geo=point, created_by=request.user, alt=alt, heading=heading, fix=fix, mission=mission_asset.mission).save()
-        else:
-            return HttpResponseBadRequest("Invalid lat/lon")
+        point = None
+        with contextlib.suppress(ValueError, TypeError):
+            point = Point(float(lon), float(lat))
+        try:
+            fix = int(fix)
+        except (TypeError, ValueError):
+            fix = None
+        try:
+            heading = int(heading)
+        except (TypeError, ValueError):
+            heading = None
+        try:
+            alt = float(alt)
+        except (TypeError, ValueError):
+            alt = None
 
-        return JsonResponse(AssetCommand.last_command_for_asset_to_json(asset))
+        mission_asset = mission_asset_get(asset)
+        if mission_asset is not None:
+            if point:
+                AssetPointTime(asset=asset, geo=point, created_by=request.user, alt=alt, heading=heading, fix=fix, mission=mission_asset.mission).save()
+            else:
+                return HttpResponseBadRequest("Invalid lat/lon")
 
-    return HttpResponse("Continue")
+            return JsonResponse(AssetCommand.last_command_for_asset_to_json(asset))
+
+        return HttpResponse("Continue")
 
 
 def asset_position_history(request, asset_id, mission=None, user=None, current_only=False):
@@ -142,98 +151,98 @@ def asset_position_history(request, asset_id, mission=None, user=None, current_o
     return to_geojson(AssetPointTime, positions)
 
 
-@login_required
-@mission_is_member
-def asset_position_history_mission(request, mission_user, asset_id):
-    """
-    Get the full track from an asset.
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_member, name="dispatch")
+class AssetPositionHistoryMissionView(View):
+    """Asset track in one mission."""
 
-    When from is provided, only points after the timestamp from are considered.
-    """
-    return asset_position_history(request, asset_id, mission=mission_user.mission)
+    def get(self, request, mission_user, asset_id):
+        """
+        Get the full track from an asset.
 
-
-@cross_mission_read
-def asset_position_history_user(request, asset_id, current_only):
-    """
-    Get the full track from an asset.
-
-    When from is provided, only points after the timestamp from are considered.
-    """
-    return asset_position_history(request, asset_id, user=request.user, current_only=current_only)
+        When from is provided, only points after the timestamp from are considered.
+        """
+        return asset_position_history(request, asset_id, mission=mission_user.mission)
 
 
-@login_required
-@mission_is_member
-def users_position_latest(request, mission_user):
-    """
-    Get the last position of each of the known users
-    """
-    positions = UserPointTime.objects.filter(
-        mission=mission_user.mission
-    ).order_by('user', '-created_at').distinct('user')
-    return to_geojson(UserPointTime, positions)
+@method_decorator(cross_mission_read, name="dispatch")
+class AssetPositionHistoryUserView(View):
+    """Asset track across visible missions."""
+
+    def get(self, request, asset_id, current_only):
+        """
+        Get the full track from an asset.
+
+        When from is provided, only points after the timestamp from are considered.
+        """
+        return asset_position_history(request, asset_id, user=request.user, current_only=current_only)
 
 
-@cross_mission_read
-def users_position_latest_user(request, current_only):
-    """
-    Get the last position of each of the known users from all missions
-    """
-    points = UserPointTime.objects
-    if current_only:
-        points = points.filter(mission__closed__isnull=True)
-    positions = points.filter(
-        mission__missionuser__user=request.user
-    )
-    positions = restrict_to_token_organization(request, positions)
-    positions = positions.order_by('user', '-created_at').distinct('user')
-    return to_geojson(UserPointTime, positions)
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_member, name="dispatch")
+class UsersPositionLatestView(View):
+    """Latest user positions in one mission."""
+
+    def get(self, request, mission_user):
+        """
+        Get the last position of each of the known users
+        """
+        positions = UserPointTime.objects.filter(
+            mission=mission_user.mission
+        ).order_by('user', '-created_at').distinct('user')
+        return to_geojson(UserPointTime, positions)
 
 
-@require_POST
-@login_required
-@mission_is_member_open
-def user_record_position(request, mission_user, user):
-    """
-    Record the current position of a user.
+@method_decorator(cross_mission_read, name="dispatch")
+class UsersPositionLatestUserView(View):
+    """Latest user positions across visible missions."""
 
-    Only allows recording of the assets position by the owner.
+    def get(self, request, current_only):
+        """
+        Get the last position of each of the known users from all missions
+        """
+        points = UserPointTime.objects
+        if current_only:
+            points = points.filter(mission__closed__isnull=True)
+        positions = points.filter(
+            mission__missionuser__user=request.user
+        )
+        positions = restrict_to_token_organization(request, positions)
+        positions = positions.order_by('user', '-created_at').distinct('user')
+        return to_geojson(UserPointTime, positions)
 
-    Recording a position mutates state, so it requires POST (Django's CSRF
-    protection only covers unsafe methods).
-    """
-    if request.user.username != user:
-        return HttpResponse('Unauthorized', status=401)
 
-    lat = request.POST.get('lat')
-    lon = request.POST.get('lon')
-    fix = request.POST.get('fix')
-    alt = request.POST.get('alt')
-    heading = request.POST.get('heading')
+@method_decorator(require_POST, name="dispatch")
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_member_open, name="dispatch")
+class UserRecordPositionView(View):
+    """Record a position for a single user."""
 
-    point = None
-    with contextlib.suppress(ValueError, TypeError):
-        point = Point(float(lon), float(lat))
-    try:
-        fix = int(fix)
-    except (TypeError, ValueError):
-        fix = None
-    try:
-        heading = int(heading)
-    except (TypeError, ValueError):
-        heading = None
-    try:
-        alt = float(alt)
-    except (TypeError, ValueError):
-        alt = None
+    def post(self, request, mission_user, user):
+        """
+        Record the signed-in user's own position in an open mission.
+        """
+        if request.user.username != user:
+            return HttpResponse('Unauthorized', status=401)
 
-    if point:
-        UserPointTime(user=request.user, geo=point, created_by=request.user, alt=alt, mission=mission_user.mission).save()
-    else:
-        return HttpResponseBadRequest("Invalid lat/lon")
+        lat = request.POST.get('lat')
+        lon = request.POST.get('lon')
+        alt = request.POST.get('alt')
 
-    return HttpResponse("Okay")
+        point = None
+        with contextlib.suppress(ValueError, TypeError):
+            point = Point(float(lon), float(lat))
+        try:
+            alt = float(alt)
+        except (TypeError, ValueError):
+            alt = None
+
+        if point:
+            UserPointTime(user=request.user, geo=point, created_by=request.user, alt=alt, mission=mission_user.mission).save()
+        else:
+            return HttpResponseBadRequest("Invalid lat/lon")
+
+        return HttpResponse("Okay")
 
 
 def user_position_history(request, user, mission=None, requesting_user=None, current_only=False):
@@ -270,147 +279,87 @@ def user_position_history(request, user, mission=None, requesting_user=None, cur
     return to_geojson(UserPointTime, positions)
 
 
-@login_required
-@mission_is_member
-def user_position_history_mission(request, mission_user, user):
-    """
-    Get the full track from a user.
-    In a specific mission.
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_member, name="dispatch")
+class UserPositionHistoryMissionView(View):
+    """User track in one mission."""
 
-    When from is provided, only points after the timestamp from are considered.
-    """
-    return user_position_history(request, user, mission=mission_user.mission)
+    def get(self, request, mission_user, user):
+        """
+        Get the full track from a user.
+        In a specific mission.
 
-
-@cross_mission_read
-def user_position_history_user(request, user, current_only):
-    """
-    Get the full track for a user.
-    Across all (current) missions.
-
-    When from is provided, only points after the timestamp from are considered.
-    """
-    return user_position_history(request, user, requesting_user=request.user, current_only=current_only)
+        When from is provided, only points after the timestamp from are considered.
+        """
+        return user_position_history(request, user, mission=mission_user.mission)
 
 
-@login_required
-@mission_is_member
-def data_all_specific_mission_type(request, mission_user, geo_type):
-    """
-    Get all the current (geo_type)s as geojson from the specified mission
-    """
-    return to_geojson(GeoTimeLabel, GeoTimeLabel.all_current_of_geo(mission_user.mission, geo_type=geo_type))
+@method_decorator(cross_mission_read, name="dispatch")
+class UserPositionHistoryUserView(View):
+    """User track across visible missions."""
+
+    def get(self, request, user, current_only):
+        """
+        Get the full track for a user.
+        Across all (current) missions.
+
+        When from is provided, only points after the timestamp from are considered.
+        """
+        return user_position_history(request, user, requesting_user=request.user, current_only=current_only)
 
 
-@cross_mission_read
-def data_all_all_missions_type(request, geo_type):
-    """
-    Get all current (geo_type)s from all missions this user is in
-    """
-    labels = GeoTimeLabel.all_current_of_geo_user(request.user, geo_type)
-    return to_geojson(GeoTimeLabel, restrict_to_token_organization(request, labels))
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_member, name="dispatch")
+class MissionGeoListView(View):
+    """Current geometry of one type in a mission."""
+
+    def get(self, request, mission_user, geo_type, kml=False):
+        """Export the same selection as KML or GeoJSON."""
+        labels = GeoTimeLabel.all_current_of_geo(mission_user.mission, geo_type=geo_type)
+        return to_kml(GeoTimeLabel, labels) if kml else to_geojson(GeoTimeLabel, labels)
 
 
-@cross_mission_read
-def data_all_current_missions_type(request, geo_type):
-    """
-    Get all current (geo_type)s from all missions this user is in
-    """
-    labels = GeoTimeLabel.all_current_of_geo_user(request.user, geo_type, current_only=True)
-    return to_geojson(GeoTimeLabel, restrict_to_token_organization(request, labels))
+@method_decorator(cross_mission_read, name="dispatch")
+class UserGeoListView(View):
+    """Current geometry across visible missions."""
+
+    def get(self, request, geo_type, current_only=False):
+        """Respect organization scope for both open and historical missions."""
+        labels = GeoTimeLabel.all_current_of_geo_user(request.user, geo_type, current_only=current_only)
+        return to_geojson(GeoTimeLabel, restrict_to_token_organization(request, labels))
 
 
-@login_required
-@mission_is_member
-def point_labels_all_kml(request, mission_user):
-    """
-    Get all the current POIs as kml
-    """
-    return to_kml(GeoTimeLabel, GeoTimeLabel.all_current_of_geo(mission_user.mission, geo_type='poi'))
+GEO_EDITORS = {
+    'poi': ('POI', point_label_make),
+    'polygon': ('Polygon', user_polygon_make),
+    'line': ('Line', user_line_make),
+}
 
 
-@require_POST
-@login_required
-@mission_is_member_open
-def point_label_create(request, mission_user):
-    """
-    Store a new POI
-    """
-    return point_label_make(request, mission=mission_user.mission)
+@method_decorator(require_POST, name="dispatch")
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_member_open, name="dispatch")
+class GeoCreateView(View):
+    """Add geometry to an open mission."""
+
+    def post(self, request, mission_user, geo_type):
+        """Use the geometry parser selected by the route."""
+        _, create = GEO_EDITORS[geo_type]
+        return create(request, mission=mission_user.mission)
 
 
-@require_POST
-@login_required
-@geotimelabel_from_type_id
-@data_get_mission_id(arg_name='usergeo')
-@mission_is_member_open
-def point_label_replace(request, mission_user, usergeo):
-    """
-    Move/relabel a POI
-    """
-    return geotimelabel_replace(request, 'POI', usergeo, mission_user.mission, point_label_make)
+@method_decorator(require_POST, name="dispatch")
+@method_decorator(login_required, name="dispatch")
+@method_decorator(geotimelabel_from_type_id, name="dispatch")
+@method_decorator(data_get_mission_id(arg_name='usergeo'), name="dispatch")
+@method_decorator(mission_is_member_open, name="dispatch")
+class GeoReplaceView(View):
+    """Replace geometry in an open mission."""
 
-
-@login_required
-@mission_is_member
-def user_polygons_all_kml(request, mission_user):
-    """
-    Get all the current user polygons as kml
-    """
-    return to_kml(GeoTimeLabel, GeoTimeLabel.all_current_of_geo(mission_user.mission, geo_type='polygon'))
-
-
-@require_POST
-@login_required
-@mission_is_member_open
-def user_polygon_create(request, mission_user):
-    """
-    Create a new user polygon
-    """
-    return user_polygon_make(request, mission=mission_user.mission)
-
-
-@require_POST
-@login_required
-@geotimelabel_from_type_id
-@data_get_mission_id(arg_name='usergeo')
-@mission_is_member_open
-def user_polygon_replace(request, mission_user, usergeo):
-    """
-    Update the polygon/label of a user polygon
-    """
-    return geotimelabel_replace(request, 'Polygon', usergeo, mission_user.mission, user_polygon_make)
-
-
-@login_required
-@mission_is_member
-def user_lines_all_kml(request, mission_user):
-    """
-    Get all the current user lines as kml
-    """
-    return to_kml(GeoTimeLabel, GeoTimeLabel.all_current_of_geo(mission_user.mission, geo_type='line'))
-
-
-@require_POST
-@login_required
-@mission_is_member_open
-def user_line_create(request, mission_user):
-    """
-    Create a new user line
-    """
-    return user_line_make(request, mission=mission_user.mission)
-
-
-@require_POST
-@login_required
-@geotimelabel_from_type_id
-@data_get_mission_id(arg_name='usergeo')
-@mission_is_member_open
-def user_line_replace(request, mission_user, usergeo):
-    """
-    Update the line/label of a user line
-    """
-    return geotimelabel_replace(request, 'Line', usergeo, mission_user.mission, user_line_make)
+    def post(self, request, mission_user, usergeo):
+        """Use the type verified when resolving the original label."""
+        label, create = GEO_EDITORS[usergeo.geo_type]
+        return geotimelabel_replace(request, label, usergeo, mission_user.mission, create)
 
 
 @method_decorator(login_required, name="dispatch")
@@ -465,19 +414,21 @@ def convert_typhoon_time(timestamp):
     return datetime(year, month, day, hour, minute, sec, msecs, tzinfo=pytz.timezone(TIME_ZONE)), sec
 
 
-@login_required
-@mission_is_member_open
-def upload_typhoonh_data(request, mission_user):
-    """
-    Allow the user to upload a telemetry from a Typhoon H to create
-    the asset track.
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_member_open, name="dispatch")
+class TyphoonUploadView(View):
+    """Import a Typhoon H telemetry file as an asset track."""
 
-    Uses the time from the telemetry file, and presents the form for
-    uploading if insufficient data was supplied.
+    def _render_form(self, request, form):
+        form.fields['asset'].queryset = Asset.objects.filter(owner=request.user)
+        return render(request, 'typhoon-upload.html', {'form': form})
 
-    Limits the selectable assets to those owned by the current user.
-    """
-    if request.method == 'POST':
+    def get(self, request, **kwargs):
+        """Offer the current user's assets."""
+        return self._render_form(request, UploadTyphoonData())
+
+    def post(self, request, mission_user):
+        """Save one position per second of GPS telemetry."""
         form = UploadTyphoonData(request.POST, request.FILES)
         if form.is_valid():
             with TextIOWrapper(request.FILES['telemetry'].file, encoding=request.encoding) as file:
@@ -491,9 +442,4 @@ def upload_typhoonh_data(request, mission_user):
                             AssetPointTime(asset=form.cleaned_data['asset'], alt=float(row['altitude']), heading=float(row['yaw']), point=point, created_at=timestring, created_by=mission_user.user).save()
                             last_second = seconds
             return HttpResponseRedirect('/')
-    else:
-        form = UploadTyphoonData()
-
-    form.fields['asset'].queryset = Asset.objects.filter(owner=request.user)
-
-    return render(request, 'typhoon-upload.html', {'form': form})
+        return self._render_form(request, form)

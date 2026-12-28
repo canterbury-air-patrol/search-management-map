@@ -118,12 +118,9 @@ def mission_is_member_open(view_func):
     """
     Make sure the user is a member of the mission and the mission is not closed.
 
-    For write-only, *function-based* mission-scoped views. Like mission_is_member
-    it reads the request from the first positional argument, so it must not be
-    applied to class-based view methods (where the first argument is self) -
-    those should call mission_closed_response() inside their write handlers
-    instead. Closed missions are read-only, so mutations are rejected with 403
-    (re-opening a mission is handled separately).
+    Use method_decorator on dispatch for write-only views so the request
+    is the first argument. For views that also allow reads, apply the
+    open-mission check only to their write handlers.
     """
     @wraps(view_func)
     def wrapper_is_member_open(*args, **kwargs):

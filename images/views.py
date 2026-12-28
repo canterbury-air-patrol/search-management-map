@@ -44,54 +44,44 @@ class ImageUploadView(View):
         return HttpResponseBadRequest()
 
 
-@login_required
-@mission_is_member
-def images_list_all(request, mission_user):
-    """
-    Get all the current Images as geojson
-    """
-    return to_geojson(GeoImage, GeoImage.all_current(mission_user.mission))
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_member, name="dispatch")
+class MissionImageListView(View):
+    """Current images from one mission."""
+
+    def get(self, request, mission_user, important_only=False):
+        """Optionally limit the result to priority images."""
+        images = GeoImage.all_current(mission_user.mission)
+        if important_only:
+            images = images.exclude(priority=False)
+        return to_geojson(GeoImage, images)
 
 
-@login_required
-@mission_is_member
-def images_list_important(request, mission_user):
-    """
-    Get the current priority Images as geojson
-    """
-    return to_geojson(GeoImage, GeoImage.all_current(mission_user.mission).exclude(priority=False))
+@method_decorator(cross_mission_read, name="dispatch")
+class ImagesListUserView(View):
+    """Current images across visible missions."""
+
+    def get(self, request, current_only, important_only=False):
+        """Return images from the user's missions within the token's organization scope."""
+        images = GeoImage.all_current_user(request.user, current_only=current_only)
+        images = restrict_to_token_organization(request, images)
+        if important_only:
+            images = images.filter(priority=True)
+        return to_geojson(GeoImage, images)
 
 
-@cross_mission_read
-def images_list_user(request, current_only, important_only=False):
-    """Return images from the user's missions within the token's organization scope."""
-    images = GeoImage.all_current_user(request.user, current_only=current_only)
-    images = restrict_to_token_organization(request, images)
-    if important_only:
-        images = images.filter(priority=True)
-    return to_geojson(GeoImage, images)
+@method_decorator(login_required, name="dispatch")
+@method_decorator(image_from_id, name="dispatch")
+@method_decorator(data_get_mission_id(arg_name='image'), name="dispatch")
+@method_decorator(mission_is_member_no_variable, name="dispatch")
+class ImageFileView(View):
+    """Serve the original image or its thumbnail."""
 
-
-@login_required
-@image_from_id
-@data_get_mission_id(arg_name='image')
-@mission_is_member_no_variable
-def image_get_full(request, image):
-    """
-    Return the full sized version of the image
-    """
-    return FileResponse(open(f'images/full/{image.pk}.data', 'rb'), filename=f'original-{image.pk}.{image.original_format}')
-
-
-@login_required
-@image_from_id
-@data_get_mission_id(arg_name='image')
-@mission_is_member_no_variable
-def image_get_thumbnail(request, image):
-    """
-    Return the thumbnail version of the image
-    """
-    return FileResponse(open(f'images/thumbnail/{image.pk}.data', 'rb'), filename=f'thumbnail-{image.pk}.{image.original_format}')
+    def get(self, request, image, thumbnail=False):
+        """Use the original file format for both downloads."""
+        directory = 'thumbnail' if thumbnail else 'full'
+        prefix = 'thumbnail' if thumbnail else 'original'
+        return FileResponse(open(f'images/{directory}/{image.pk}.data', 'rb'), filename=f'{prefix}-{image.pk}.{image.original_format}')
 
 
 @method_decorator(login_required, name="dispatch")
