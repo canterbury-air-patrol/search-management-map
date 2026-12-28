@@ -10,12 +10,14 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.db import connection, transaction
-from django.http import HttpResponseForbidden, HttpResponseNotAllowed, JsonResponse
+from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import render
-from django.views.decorators.csrf import ensure_csrf_cookie
 from django.utils import timezone
-from django.views.decorators.cache import never_cache
 from django.utils.dateparse import parse_datetime
+from django.utils.decorators import method_decorator
+from django.views import View
+from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
 from assets.models import Asset
@@ -50,15 +52,6 @@ SCOPE_REQUIRED_RESOURCE_FIELDS = {
     scope_type: frozenset(f'{field}_id' for field in fields)
     for scope_type, fields in SCOPE_REQUIRED_RESOURCES.items()
 }
-
-
-def _session_only_response(request):
-    """
-    Return 403 when token auth is being used to manage tokens.
-    """
-    if get_api_token(request) is not None:
-        return HttpResponseForbidden("Token management requires session authentication")
-    return None
 
 
 def _token_summary(token):
@@ -324,82 +317,87 @@ def _retry_response(creation, request_hash):
     return JsonResponse(_token_summary(token))
 
 
-@login_required
-@never_cache
-def token_list(request):
-    """
-    List or create API tokens for the current session user.
-    """
-    forbidden = _session_only_response(request)
-    if forbidden is not None:
-        return forbidden
+@method_decorator(login_required, name="dispatch")
+@method_decorator(never_cache, name="dispatch")
+class SessionTokenView(View):
+    """Require session authentication for managing the owner's credentials."""
 
-    if request.method == 'GET':
+    http_method_names = ['get', 'post']
+
+    def dispatch(self, request, *args, **kwargs):
+        """Prevent API tokens from authorizing token management."""
+        if get_api_token(request) is not None:
+            return HttpResponseForbidden("Token management requires session authentication")
+        return super().dispatch(request, *args, **kwargs)
+
+
+class TokenListView(SessionTokenView):
+    """List or create API tokens for the current session user."""
+
+    def get(self, request):
+        """Return metadata without credential secrets."""
         tokens = APIToken.objects.filter(owner=request.user).order_by('-created')
         return JsonResponse({'tokens': [_token_summary(token) for token in tokens]})
 
-    if request.method == 'POST':
+    def post(self, request):
+        """Issue a new credential."""
         return _create_token(request)
 
-    return HttpResponseNotAllowed(['GET', 'POST'])
+
+@method_decorator(require_POST, name="dispatch")
+class TokenRevokeView(SessionTokenView):
+    """Revoke a single credential."""
+
+    def post(self, request, token_id):
+        """Only revoke tokens owned by the current user."""
+        token_id = _parse_id(token_id, APIToken)
+        if token_id is None:
+            return HttpResponseForbidden()
+
+        tokens = APIToken.objects.filter(pk=token_id, owner=request.user)
+        if not tokens.exists():
+            return HttpResponseForbidden()
+        revoke(tokens, request.user)
+        return JsonResponse({'status': 'revoked'})
 
 
-@require_POST
-@login_required
-def token_revoke(request, token_id):
-    """
-    Revoke one API token owned by the current session user.
-    """
-    forbidden = _session_only_response(request)
-    if forbidden is not None:
-        return forbidden
-
-    token_id = _parse_id(token_id, APIToken)
-    if token_id is None:
-        return HttpResponseForbidden()
-
-    tokens = APIToken.objects.filter(pk=token_id, owner=request.user)
-    if not tokens.exists():
-        return HttpResponseForbidden()
-    revoke(tokens, request.user)
-    return JsonResponse({'status': 'revoked'})
-
-
-@login_required
-@never_cache
-def token_revoke_all(request):
+class TokenRevokeAllView(SessionTokenView):
     """Preview or explicitly confirm account-wide revocation."""
-    forbidden = _session_only_response(request)
-    if forbidden is not None:
-        return forbidden
-    tokens = APIToken.objects.filter(owner=request.user, revoked=False)
-    if request.method == 'GET':
+
+    def get(self, request):
+        """Show how many tokens will be revoked."""
+        tokens = APIToken.objects.filter(owner=request.user, revoked=False)
         return JsonResponse({
             'count': tokens.count(),
             'warning': 'All connected devices and feeds using these tokens will lose access.',
         })
-    if request.method != 'POST':
-        return HttpResponseNotAllowed(['GET', 'POST'])
-    if request.POST.get('confirm') != 'yes':
-        return _bad_request('Confirm revocation with confirm=yes')
-    with transaction.atomic():
-        _lock_owner_tokens(request.user)
-        count = revoke(tokens, request.user)
-    return JsonResponse({'revoked': count})
+
+    def post(self, request):
+        """Revoke the owner's remaining tokens after confirmation."""
+        tokens = APIToken.objects.filter(owner=request.user, revoked=False)
+        if request.POST.get('confirm') != 'yes':
+            return _bad_request('Confirm revocation with confirm=yes')
+        with transaction.atomic():
+            _lock_owner_tokens(request.user)
+            count = revoke(tokens, request.user)
+        return JsonResponse({'revoked': count})
 
 
-@require_GET
-@login_required
-@never_cache
-@ensure_csrf_cookie
-def token_settings(request):
-    """Offer familiar resources while still allowing an authorized operator to type an ID."""
-    choices = {
-        'mission': sorted({(m.pk, m.mission_name) for m in Mission.all_user_missions(request.user)}),
-        'asset': list(Asset.objects.filter(owner=request.user).values_list('id', 'name')),
-        'organization': list(Organization.objects.filter(deleted__isnull=True).values_list('id', 'name')),
-    }
-    return render(request, 'tokens/settings.html', {'choices': choices})
+@method_decorator(require_GET, name="dispatch")
+@method_decorator(login_required, name="dispatch")
+@method_decorator(never_cache, name="dispatch")
+@method_decorator(ensure_csrf_cookie, name="dispatch")
+class TokenSettingsView(View):
+    """Session settings for token management."""
+
+    def get(self, request):
+        """Offer familiar resources while still allowing an authorized operator to type an ID."""
+        choices = {
+            'mission': sorted({(m.pk, m.mission_name) for m in Mission.all_user_missions(request.user)}),
+            'asset': list(Asset.objects.filter(owner=request.user).values_list('id', 'name')),
+            'organization': list(Organization.objects.filter(deleted__isnull=True).values_list('id', 'name')),
+        }
+        return render(request, 'tokens/settings.html', {'choices': choices})
 
 
 def _rotation_fields(original, expires):
@@ -411,17 +409,20 @@ def _rotation_fields(original, expires):
     }
 
 
-@login_required
-@never_cache
-@transaction.atomic
-def token_rotate(request, token_id):
+@method_decorator(transaction.atomic, name="dispatch")
+class TokenRotateView(SessionTokenView):
     """Preview or issue a replacement. Retire the source separately after cutover."""
-    token_id = _parse_id(token_id, APIToken)
-    _lock_owner_tokens(request.user)
-    original = APIToken.objects.select_for_update().filter(pk=token_id, owner=request.user, revoked=False).first()
-    if not original:
-        return HttpResponseForbidden()
-    if request.method == 'GET':
+
+    def _original(self, request, token_id):
+        token_id = _parse_id(token_id, APIToken)
+        _lock_owner_tokens(request.user)
+        return APIToken.objects.select_for_update().filter(pk=token_id, owner=request.user, revoked=False).first()
+
+    def get(self, request, token_id):
+        """Propose an expiry based on the source lifetime."""
+        original = self._original(request, token_id)
+        if not original:
+            return HttpResponseForbidden()
         days = settings.TOKEN_DEFAULT_DAYS or settings.TOKEN_MAX_DAYS
         lifetime = timedelta(days=days) if days else None
         if original.expires:
@@ -429,32 +430,39 @@ def token_rotate(request, token_id):
             if previous > timedelta(0):
                 lifetime = min(previous, lifetime) if lifetime else previous
         return JsonResponse({'expires': (timezone.now() + lifetime).isoformat() if lifetime else None})
-    if request.method != 'POST':
-        return HttpResponseNotAllowed(['GET', 'POST'])
-    if request.POST.get('confirm') != 'yes':
-        return _bad_request('Confirm rotation with confirm=yes')
-    if 'expires' not in request.POST:
-        return _bad_request('Confirm the proposed expiry, using an empty value for the server default')
-    return _create_token(request, original)
+
+    def post(self, request, token_id):
+        """Issue a replacement with the confirmed expiry."""
+        original = self._original(request, token_id)
+        if not original:
+            return HttpResponseForbidden()
+        if request.POST.get('confirm') != 'yes':
+            return _bad_request('Confirm rotation with confirm=yes')
+        if 'expires' not in request.POST:
+            return _bad_request('Confirm the proposed expiry, using an empty value for the server default')
+        return _create_token(request, original)
 
 
-@token_auth_allowed
-@require_GET
-@never_cache
-def token_info(request):
-    """Allow a device to inspect its own grant, including a write-only grant."""
-    token = get_api_token(request)
-    if token is None:
-        response = JsonResponse({'error': 'A token header is required'}, status=401)
-        response['WWW-Authenticate'] = 'Bearer'
-        return response
-    return JsonResponse({
-        'scope_type': token.scope_type,
-        'organization_id': token.organization_id,
-        'mission_id': token.mission_id,
-        'asset_id': token.asset_id,
-        'can_read': token.can_read,
-        'can_write': token.can_write,
-        'can_admin': token.can_admin,
-        'expires': token.expires.isoformat() if token.expires else None,
-    })
+@method_decorator(token_auth_allowed, name="dispatch")
+@method_decorator(require_GET, name="dispatch")
+@method_decorator(never_cache, name="dispatch")
+class TokenInfoView(View):
+    """Details of the calling API token."""
+
+    def get(self, request):
+        """Allow a device to inspect its own grant, including a write-only grant."""
+        token = get_api_token(request)
+        if token is None:
+            response = JsonResponse({'error': 'A token header is required'}, status=401)
+            response['WWW-Authenticate'] = 'Bearer'
+            return response
+        return JsonResponse({
+            'scope_type': token.scope_type,
+            'organization_id': token.organization_id,
+            'mission_id': token.mission_id,
+            'asset_id': token.asset_id,
+            'can_read': token.can_read,
+            'can_write': token.can_write,
+            'can_admin': token.can_admin,
+            'expires': token.expires.isoformat() if token.expires else None,
+        })
