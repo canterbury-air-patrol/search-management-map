@@ -530,20 +530,21 @@ class Search(GeoTime):
         """
         query = """
             WITH segment AS (
-                SELECT ST_PointN(geo::geometry, pos)::geography AS start,
+                SELECT pos,
+                       ST_PointN(geo::geometry, pos)::geography AS start,
                        ST_PointN(geo::geometry, pos + 1)::geography AS end
                 FROM data_geotimelabel,
                      generate_series(1, ST_NPoints(geo::geometry) - 1) AS pos
                 WHERE id = %s
             ),
             linedata AS (
-                SELECT segment.start AS start,
-                       ST_Azimuth(segment.start::geometry, segment.end::geometry) AS direction,
+                SELECT pos, segment.start AS start,
+                       ST_Azimuth(segment.start, segment.end) AS direction,
                        ST_Distance(segment.start, segment.end) AS distance
                 FROM segment
             ),
             linepoints AS (
-                SELECT direction,
+                SELECT pos, i, direction,
                        ST_Project(linedata.start, %s * i, direction) AS point
                 FROM linedata,
                      generate_series(0, (linedata.distance / %s)::integer) AS i
@@ -551,6 +552,7 @@ class Search(GeoTime):
             SELECT ST_Project(point, %s, direction + PI()/2) AS A,
                    ST_Project(point, %s, direction - PI()/2) AS B
             FROM linepoints
+            ORDER BY pos, i
         """
         geo_id = params.from_geo().pk
         sweep_width = params.sweep_width()

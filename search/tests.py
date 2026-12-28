@@ -5,6 +5,7 @@ Tests for search creation/management
 from django.test import TestCase
 from django.utils import timezone
 from django.contrib.gis.geos import Point, LineString, Polygon
+from haversine import haversine, Unit
 
 from data.models import GeoTimeLabel
 
@@ -333,7 +334,8 @@ class SearchTestCase(TestCase):
         """
         Test creating a creepingline search from line
         """
-        line = self.create_line(((172.5, -43.5), (172.6, -43.6)))
+        vertices = ((172.5, -43.5), (172.6, -43.6), (172.7, -43.5))
+        line = self.create_line(vertices)
         search = self.searches.create_creepingline_search_line(line, 200, 1000, self.asset_type1).as_object()
         self.assertEqual(search.created_for, self.asset_type1)
         self.assertEqual(search.sweep_width, 200)
@@ -348,6 +350,20 @@ class SearchTestCase(TestCase):
         self.assertEqual(search.iterations, None)
         self.assertEqual(search.first_bearing, None)
         self.assertEqual(search.width, 1000)
+        self._assert_creepingline_follows_segments(search.geo, vertices)
+
+    def _assert_creepingline_follows_segments(self, track, vertices):
+        """Each pass stays centred on the line, including after a turn."""
+        # Each leg is about 13,738 m, so the last pass is at 13,800 m.
+        self.assertEqual(len(track), 2 * 70 * 2)
+        for leg, (start, end) in enumerate(zip(vertices, vertices[1:])):
+            for step in range(70):
+                index = 2 * (leg * 70 + step)
+                centre = tuple((a + b) / 2 for a, b in zip(track[index], track[index + 1]))
+                fraction = step * 200 / 13738
+                expected = tuple(a + (b - a) * fraction for a, b in zip(start, end))
+                # Allow for curvature relative to simple lon/lat interpolation.
+                self.assertLess(haversine(centre[::-1], expected[::-1], unit=Unit.METERS), 10)
 
     def test_0500_create_creepingline_polygon_basic(self):
         """
