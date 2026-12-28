@@ -44,7 +44,7 @@ from mission.decorators import mission_is_member, mission_is_member_open, missio
 from mission.helpers import user_can_command_asset
 from timeline.helpers import timeline_record_search_finished
 from tokens.helpers import (
-    cross_mission_token_forbidden_response,
+    cross_mission_read,
     get_api_token,
     token_auth_allowed,
     check_token_scope,
@@ -87,61 +87,63 @@ def _parse_first_bearing(value) -> int:
         return 0
 
 
-@login_required
-@asset_id_in_get_post
-@mission_asset_get_mission
-def find_next_search(request, asset, mission):
-    """
-    Find the next search for this asset
-    Order of preference:
-    - Current in progress search for this specific asset
-    - Oldest queued search for this specific asset
-    - Oldest queued search for this asset type
-    - Geographically closest search for the asset type
-    """
-    if request.method == 'POST':
-        lat = request.POST.get('latitude')
-        long = request.POST.get('longitude')
-    elif request.method == 'GET':
-        lat = request.GET.get('latitude')
-        long = request.GET.get('longitude')
-    else:
-        return HttpResponseNotFound('Unknown Method')
+@method_decorator(login_required, name="dispatch")
+@method_decorator(asset_id_in_get_post, name="dispatch")
+@method_decorator(mission_asset_get_mission, name="dispatch")
+class FindNextSearchView(View):
+    """Find next search."""
 
-    try:
-        lat = float(lat)
-        long = float(long)
-    except (ValueError, TypeError):
-        return HttpResponseBadRequest('Invalid lat or long')
+    def get(self, request, asset, mission):
+        """Use coordinates from the query string."""
+        return self._find(request.GET, asset, mission)
 
-    point = Point(long, lat, srid=4326)
+    def post(self, request, asset, mission):
+        """Use coordinates from the submitted form."""
+        return self._find(request.POST, asset, mission)
 
-    def search_data(search):
-        data = {
-            'object_url': f"/search/{search.pk}/",
-            'distance': int(search.distance_from(point)),
-            'length': int(search.length()),
-            'sweep_width': int(search.sweep_width),
-        }
-        return JsonResponse(data)
+    def _find(self, coordinates, asset, mission):
+        """
+        Find the next search for this asset
+        Order of preference:
+        - Current in progress search for this specific asset
+        - Oldest queued search for this specific asset
+        - Oldest queued search for this asset type
+        - Geographically closest search for the asset type
+        """
+        try:
+            lat = float(coordinates.get('latitude'))
+            long = float(coordinates.get('longitude'))
+        except (ValueError, TypeError):
+            return HttpResponseBadRequest('Invalid lat or long')
 
-    # If this asset already has a search in progress, only offer that
-    search = check_searches_in_progress(mission, asset)
+        point = Point(long, lat, srid=4326)
 
-    if search is None:
-        search = Search.oldest_queued_for_asset(mission, asset)
+        def search_data(search):
+            data = {
+                'object_url': f"/search/{search.pk}/",
+                'distance': int(search.distance_from(point)),
+                'length': int(search.length()),
+                'sweep_width': int(search.sweep_width),
+            }
+            return JsonResponse(data)
 
-    if search is None:
-        # Check for the oldest queue entry for this asset
-        search = Search.oldest_queued_for_asset_type(mission, asset.asset_type, exclude_asset=asset)
+        # If this asset already has a search in progress, only offer that
+        search = check_searches_in_progress(mission, asset)
 
-    if search is None:
-        search = Search.find_closest(mission, asset.asset_type, point, exclude_asset=asset)
+        if search is None:
+            search = Search.oldest_queued_for_asset(mission, asset)
 
-    if search:
-        return search_data(search)
+        if search is None:
+            # Check for the oldest queue entry for this asset
+            search = Search.oldest_queued_for_asset_type(mission, asset.asset_type, exclude_asset=asset)
 
-    return HttpResponseNotFound("No suitable searches exist")
+        if search is None:
+            search = Search.find_closest(mission, asset.asset_type, point, exclude_asset=asset)
+
+        if search:
+            return search_data(search)
+
+        return HttpResponseNotFound("No suitable searches exist")
 
 
 def check_search_state(search, action, asset):
@@ -174,101 +176,110 @@ def check_search_state(search, action, asset):
     return None
 
 
-@require_POST
-@login_required
-@asset_id_in_get_post
-@mission_asset_get_mission
-def search_begin(request, search_id, object_class, asset, mission):
-    """
-    An asset has accepted a search
+@method_decorator(require_POST, name="dispatch")
+@method_decorator(login_required, name="dispatch")
+@method_decorator(asset_id_in_get_post, name="dispatch")
+@method_decorator(mission_asset_get_mission, name="dispatch")
+class SearchBeginView(View):
+    """Assign a search to an asset."""
 
-    Mark the search as inprogress with the specified asset
-    """
-    search = get_object_or_404(object_class, pk=search_id)
+    def post(self, request, search_id, asset, mission):
+        """
+        An asset has accepted a search
 
-    closed = mission_closed_response(mission)
-    if closed is not None:
-        return closed
+        Mark the search as inprogress with the specified asset
+        """
+        search = get_object_or_404(Search, pk=search_id)
 
-    if search.mission != mission:
-        return HttpResponseForbidden("Asset not currently assigned to the mission this search is in.")
+        closed = mission_closed_response(mission)
+        if closed is not None:
+            return closed
 
-    error = check_search_state(search, 'begin', asset)
-    if error is not None:
-        return error
+        if search.mission != mission:
+            return HttpResponseForbidden("Asset not currently assigned to the mission this search is in.")
 
-    inprogress_search = check_searches_in_progress(mission, asset)
-    if inprogress_search is not None and inprogress_search != search:
-        return HttpResponseForbidden("Asset already has a search in progress.")
+        error = check_search_state(search, 'begin', asset)
+        if error is not None:
+            return error
 
-    if search.set_inprogress_by(asset, request.user):
-        return to_geojson(object_class, [search])
+        inprogress_search = check_searches_in_progress(mission, asset)
+        if inprogress_search is not None and inprogress_search != search:
+            return HttpResponseForbidden("Asset already has a search in progress.")
 
-    return HttpResponseNotFound('Try Again')
+        if search.set_inprogress_by(asset, request.user):
+            return to_geojson(Search, [search])
 
-
-@require_POST
-@login_required
-@asset_id_in_get_post
-@mission_asset_get_mission
-def search_finished(request, search_id, object_class, asset, mission):
-    """
-    A search has been completed
-    """
-    search = get_object_or_404(object_class, pk=search_id)
-
-    closed = mission_closed_response(mission)
-    if closed is not None:
-        return closed
-
-    error = check_search_state(search, 'complete', asset)
-    if error is not None:
-        return error
-
-    search.completed_at = timezone.now()
-    search.completed_by = asset
-    search.save()
-
-    timeline_record_search_finished(mission, request.user, asset, search)
-
-    return HttpResponse("Completed")
+        return HttpResponseNotFound('Try Again')
 
 
-@require_POST
-@login_required
-@search_from_id
-@data_get_mission_id(arg_name='search')
-@mission_is_member_open
-def search_abandon(request, search, mission_user):
-    """
-    Take the asset currently conducting this search off it
+@method_decorator(require_POST, name="dispatch")
+@method_decorator(login_required, name="dispatch")
+@method_decorator(asset_id_in_get_post, name="dispatch")
+@method_decorator(mission_asset_get_mission, name="dispatch")
+class SearchFinishedView(View):
+    """Record completion of an assigned search."""
 
-    The asset is resolved from the search rather than supplied by the caller:
-    the search geojson carries inprogress_by as an asset name, not a pk.
+    def post(self, request, search_id, asset, mission):
+        """
+        A search has been completed
+        """
+        search = get_object_or_404(Search, pk=search_id)
 
-    Issuing the command is the whole action - the release itself hangs off
-    AssetCommand, so the command and the release can't diverge.
-    """
-    error = check_search_state(search, 'abandon', None)
-    if error is not None:
-        return error
+        closed = mission_closed_response(mission)
+        if closed is not None:
+            return closed
 
-    if not user_can_command_asset(mission_user, search.inprogress_by):
-        return JsonResponse({'errors': {'__all__': ['You do not have permission to command this asset']}}, status=403)
+        error = check_search_state(search, 'complete', asset)
+        if error is not None:
+            return error
 
-    reason = request.POST.get('reason', '').strip()
-    if not reason:
-        return JsonResponse({'errors': {'reason': ['This field is required.']}}, status=400)
+        search.completed_at = timezone.now()
+        search.completed_by = asset
+        search.save()
 
-    AssetCommand(
-        asset=search.inprogress_by,
-        command='AS',
-        issued_by=request.user,
-        reason=reason,
-        mission=mission_user.mission,
-    ).save()
+        timeline_record_search_finished(mission, request.user, asset, search)
 
-    return HttpResponse("Success")
+        return HttpResponse("Completed")
+
+
+@method_decorator(require_POST, name="dispatch")
+@method_decorator(login_required, name="dispatch")
+@method_decorator(search_from_id, name="dispatch")
+@method_decorator(data_get_mission_id(arg_name='search'), name="dispatch")
+@method_decorator(mission_is_member_open, name="dispatch")
+class SearchAbandonView(View):
+    """Release an asset from its current search."""
+
+    def post(self, request, search, mission_user):
+        """
+        Take the asset currently conducting this search off it
+
+        The asset is resolved from the search rather than supplied by the caller:
+        the search geojson carries inprogress_by as an asset name, not a pk.
+
+        Issuing the command is the whole action - the release itself hangs off
+        AssetCommand, so the command and the release can't diverge.
+        """
+        error = check_search_state(search, 'abandon', None)
+        if error is not None:
+            return error
+
+        if not user_can_command_asset(mission_user, search.inprogress_by):
+            return JsonResponse({'errors': {'__all__': ['You do not have permission to command this asset']}}, status=403)
+
+        reason = request.POST.get('reason', '').strip()
+        if not reason:
+            return JsonResponse({'errors': {'reason': ['This field is required.']}}, status=400)
+
+        AssetCommand(
+            asset=search.inprogress_by,
+            command='AS',
+            issued_by=request.user,
+            reason=reason,
+            mission=mission_user.mission,
+        ).save()
+
+        return HttpResponse("Success")
 
 
 def _queue_search(request, search, mission_user):
@@ -303,117 +314,50 @@ def _unqueue_search(search, mission_user):
     return HttpResponseNotFound("Unable")
 
 
-@require_http_methods(["POST", "DELETE"])
-@login_required
-@search_from_id
-@data_get_mission_id(arg_name='search')
-@mission_is_member_open
-def search_queue(request, search, mission_user):
-    """
-    Queue or unqueue a search
-    """
-    error = check_search_state(search, 'queue' if request.method == "POST" else 'delete', None)
-    if error is not None:
-        return error
+@method_decorator(require_http_methods(["POST", "DELETE"]), name="dispatch")
+@method_decorator(login_required, name="dispatch")
+@method_decorator(search_from_id, name="dispatch")
+@method_decorator(data_get_mission_id(arg_name='search'), name="dispatch")
+@method_decorator(mission_is_member_open, name="dispatch")
+class SearchQueueView(View):
+    """Manage queued searches in an open mission."""
 
-    if request.method == "DELETE":
+    def post(self, request, search, mission_user):
+        """Queue the search for an asset or asset type."""
+        error = check_search_state(search, 'queue', None)
+        if error is not None:
+            return error
+        return _queue_search(request, search, mission_user)
+
+    def delete(self, request, search, mission_user):
+        """Remove the search from the queue."""
+        error = check_search_state(search, 'delete', None)
+        if error is not None:
+            return error
         return _unqueue_search(search, mission_user)
 
-    return _queue_search(request, search, mission_user)
+
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_member, name="dispatch")
+class MissionSearchListView(View):
+    """Searches in a single mission filtered by progress."""
+
+    kml = False
+
+    def get(self, request, mission_user, started, finished):
+        """Export matching searches as KML or GeoJSON."""
+        searches = Search.all_current(mission_user.mission, started=started, finished=finished)
+        return to_kml(Search, searches) if self.kml else to_geojson(Search, searches)
 
 
-@login_required
-@mission_is_member
-def search_notstarted(request, mission_user, search_class):
-    """
-    Get a list of all the not started (search_class) searches (as json)
-    """
-    return to_geojson(search_class, search_class.all_current(mission_user.mission, started=False, finished=False))
+@method_decorator(cross_mission_read, name="dispatch")
+class UserSearchListView(View):
+    """Searches across visible missions filtered by progress."""
 
-
-def _user_searches(request, search_class, current_only, *, started, finished):
-    """Limit aggregate searches to missions visible to both the owner and token."""
-    forbidden = cross_mission_token_forbidden_response(request)
-    if forbidden is not None:
-        return forbidden
-
-    searches = search_class.all_current_user(
-        request.user, current_only=current_only, started=started, finished=finished,
-    )
-    searches = restrict_to_token_organization(request, searches)
-    return to_geojson(search_class, searches)
-
-
-@token_auth_allowed
-@login_required
-def search_notstarted_user(request, search_class, current_only):
-    """
-    Get a list of all the not started (search_class) searches in current missions this user is a member of (as json)
-    """
-    return _user_searches(request, search_class, current_only, started=False, finished=False)
-
-
-@login_required
-@mission_is_member
-def search_notstarted_kml(request, mission_user, search_class):
-    """
-    Get a list of all the not started (search_type) searches (as kml)
-    """
-    return to_kml(search_class, search_class.all_current(mission_user.mission, started=False, finished=False))
-
-
-@login_required
-@mission_is_member
-def search_inprogress(request, mission_user, search_class):
-    """
-    Get a list of all the inprogress (search_class) searches (as json)
-    """
-    return to_geojson(search_class, search_class.all_current(mission_user.mission, started=True, finished=False))
-
-
-@token_auth_allowed
-@login_required
-def search_inprogress_user(request, search_class, current_only):
-    """
-    Get a list of all the inprogress (search_class) searches in current missions this user is a member of (as json)
-    """
-    return _user_searches(request, search_class, current_only, started=True, finished=False)
-
-
-@login_required
-@mission_is_member
-def search_inprogress_kml(request, mission_user, search_class):
-    """
-    Get a list of all the inprogress (search_type) searches (as kml)
-    """
-    return to_kml(search_class, search_class.all_current(mission_user.mission, started=True, finished=False))
-
-
-@login_required
-@mission_is_member
-def search_completed(request, mission_user, search_class):
-    """
-    Get a list of all the completed (search_class) searches (as json)
-    """
-    return to_geojson(search_class, search_class.all_current(mission_user.mission, started=True, finished=True))
-
-
-@token_auth_allowed
-@login_required
-def search_completed_user(request, search_class, current_only):
-    """
-    Get a list of all the completed (search_class) searches in all missions this user has been a member of (as json)
-    """
-    return _user_searches(request, search_class, current_only, started=True, finished=True)
-
-
-@login_required
-@mission_is_member
-def search_completed_kml(request, mission_user, search_class):
-    """
-    Get a list of all the completed (search_class) searches (as kml)
-    """
-    return to_kml(search_class, search_class.all_current(mission_user.mission, started=True, finished=True))
+    def get(self, request, current_only, started, finished):
+        """Limit results to missions visible to both the owner and token."""
+        searches = Search.all_current_user(request.user, current_only=current_only, started=started, finished=finished)
+        return to_geojson(Search, restrict_to_token_organization(request, searches))
 
 
 def _search_request_hash(path, params):
