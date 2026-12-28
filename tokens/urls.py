@@ -8,10 +8,10 @@ from . import views
 
 
 urlpatterns = [
-    re_path(r"^tokens/current/$", views.token_info, name="token_info"),
-    re_path(r"^tokens/(?P<token_id>\d+)/rotate/$", views.token_rotate, name="token_rotate"),
-    re_path(r"^tokens/settings/$", views.token_settings, name="token_settings"),
-    re_path(r"^tokens/revoke-all/$", views.token_revoke_all, name="token_revoke_all"),
-    re_path(r'^tokens/$', views.token_list, name='token_list'),
-    re_path(r'^tokens/(?P<token_id>\d+)/revoke/$', views.token_revoke, name='token_revoke'),
+    re_path(r"^tokens/current/$", views.TokenInfoView.as_view(), name="token_info"),
+    re_path(r"^tokens/(?P<token_id>\d+)/rotate/$", views.TokenRotateView.as_view(), name="token_rotate"),
+    re_path(r"^tokens/settings/$", views.TokenSettingsView.as_view(), name="token_settings"),
+    re_path(r"^tokens/revoke-all/$", views.TokenRevokeAllView.as_view(), name="token_revoke_all"),
+    re_path(r'^tokens/$', views.TokenListView.as_view(), name='token_list'),
+    re_path(r'^tokens/(?P<token_id>\d+)/revoke/$', views.TokenRevokeView.as_view(), name='token_revoke'),
 ]

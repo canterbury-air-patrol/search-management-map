@@ -5,42 +5,23 @@ from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import AnonymousUser
-from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase
 from django.urls import URLResolver, get_resolver, resolve
+from django.views import View
 
 from .helpers import SAFE_METHODS, is_token_auth_allowed
 from .middleware import QUERY_STRING_TOKEN_URL_NAMES
 from .test_helpers import create_api_token
 
 
-def supported_methods(match, url):
-    """Return application methods, excluding Django's implicit HEAD and OPTIONS."""
-    view = getattr(match.func, 'view_class', None)
-    if view:
-        methods = {method.upper() for method in view.http_method_names
-                   if method not in ('head', 'options') and hasattr(view, method)}
-        if match.url_name in QUERY_STRING_TOKEN_URL_NAMES and 'GET' in methods and 'head' in view.http_method_names:
-            methods.add('HEAD')
-        return methods
-
-    # Probe Django's method decorators before login. Some views build their
-    # own 405 response inside login_required, so give them a signed-in user.
-    request = RequestFactory().options(url)
-    request.user = AnonymousUser()
-    if match.url_name in ('asset_status_values_list', 'token_list', 'token_revoke_all'):
-        request.user = get_user_model()(pk=1)
-    response = match.func(request, *match.args, **match.kwargs)
-    if response.status_code == 405:
-        return {method.strip() for method in response['Allow'].split(',')}
-
-    # Rotation checks ownership before the method. Legacy views can accept
-    # extra verbs. Include only supported operations for these views.
-    if match.url_name in ('find_next_search', 'upload_typhoonh_data', 'token_rotate'):
-        return {'GET', 'POST'}
-    if match.url_name in QUERY_STRING_TOKEN_URL_NAMES:
-        return {'GET', 'HEAD'}
-    return {'GET'}
+def supported_methods(match):
+    """Include implicit HEAD only for the documented KML operations."""
+    view = match.func.view_class
+    methods = {method.upper() for method in view.http_method_names
+               if method not in ('head', 'options') and hasattr(view, method)}
+    if match.url_name in QUERY_STRING_TOKEN_URL_NAMES and 'GET' in methods and 'head' in view.http_method_names:
+        methods.add('HEAD')
+    return methods
 
 
 def application_routes(resolver, prefix='/'):
@@ -94,7 +75,8 @@ class EndpointReferenceTests(SimpleTestCase):
                 url = example_url(path)
                 match = resolve(url)
                 self.assertIs(match.func, route.callback)
-                for method in supported_methods(match, url):
+                self.assertTrue(issubclass(match.func.view_class, View))
+                for method in supported_methods(match):
                     registered.add((path, method, is_token_auth_allowed(route.callback, method)))
         self.assertCountEqual(documented_operations(), registered)
 

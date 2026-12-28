@@ -21,8 +21,7 @@ The scope column describes the additional option of using a token in
   transport or missing flag normally gives 403. Scope and owner checks may give
   403 or hide a resource with 404. Collections can return fewer rows.
   A method rejected by a view can give 405 after authentication. Middleware
-  may reject it first with 403. Some function views accept other verbs without
-  enforcing a method list, so clients should stick to the methods below.
+  may reject it first with 403.
 
 ## Scope key
 
