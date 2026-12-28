@@ -556,9 +556,9 @@ class Search(GeoTime):
         """
         geo_id = params.from_geo().pk
         sweep_width = params.sweep_width()
-        width = params.width()
+        half_width = params.width() / 2
         cursor = dbconn.cursor()
-        cursor.execute(query, [geo_id, sweep_width, sweep_width, width, width])  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+        cursor.execute(query, [geo_id, sweep_width, sweep_width, half_width, half_width])  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
         db_points = dictfetchall(cursor)
 
         points = []
