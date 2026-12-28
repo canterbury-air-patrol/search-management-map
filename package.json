@@ -60,7 +60,7 @@
     "jsdom": "^31.3.0",
     "prettier": "3.10.1",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.76.0",
+    "typescript-eslint": "^8.77.0",
     "vitest": "^5.0.5"
   },
   "overrides": {
