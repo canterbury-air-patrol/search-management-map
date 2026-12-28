@@ -200,22 +200,28 @@ class OrganizationAssetView(View):
         return HttpResponse('')
 
 
-@login_required
-@organization_is_admin
-def organization_not_members(request, organization_member):
-    """
-    Get all users who aren't currently in this organization
-    """
-    users = get_user_model().objects.exclude(pk__in=[OrganizationMember.objects.filter(removed__isnull=True, organization=organization_member.organization).values_list('user')])
-    return JsonResponse({
-        'users': [{'username': user.username, 'id': user.pk} for user in users]
-    })
+@method_decorator(login_required, name="dispatch")
+@method_decorator(organization_is_admin, name="dispatch")
+class OrganizationNotMembersView(View):
+    """Candidates for organization membership."""
+
+    def get(self, request, organization_member):
+        """
+        Get all users who aren't currently in this organization
+        """
+        users = get_user_model().objects.exclude(pk__in=[OrganizationMember.objects.filter(removed__isnull=True, organization=organization_member.organization).values_list('user')])
+        return JsonResponse({
+            'users': [{'username': user.username, 'id': user.pk} for user in users]
+        })
 
 
-@login_required
-@organization_is_radio_operator
-def organization_radio_operator(request, organization_member):
-    """
-    Present the Radio Operator screen
-    """
-    return render(request, 'organization/radio-operator.html', {'organization': organization_member.organization})
+@method_decorator(login_required, name="dispatch")
+@method_decorator(organization_is_radio_operator, name="dispatch")
+class OrganizationRadioOperatorView(View):
+    """Radio operator workspace for an organization."""
+
+    def get(self, request, organization_member):
+        """
+        Present the Radio Operator screen
+        """
+        return render(request, 'organization/radio-operator.html', {'organization': organization_member.organization})
