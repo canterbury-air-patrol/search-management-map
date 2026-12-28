@@ -33,17 +33,14 @@ def convert_time(time_value):
     return f'{time_value[:2]}:{time_value[2:4]}'
 
 
-@login_required
-@mission_is_member
-def marine_vectors(request, mission_user):
-    """
-    Show the Marine Total Drift Vector calculation sheet
-    """
-    data = {
-        'mission': mission_user.mission,
-    }
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_member, name="dispatch")
+class MarineWorksheetView(View):
+    """Marine search calculation sheets for a mission."""
 
-    return render(request, 'marinesar_vectors.html', data)
+    def get(self, request, mission_user, template):
+        """Render the worksheet selected by the route."""
+        return render(request, template, {'mission': mission_user.mission})
 
 
 @method_decorator(login_required, name="dispatch")
@@ -153,32 +150,25 @@ class MarineVectorDetailView(View):
         return HttpResponse('Deleted')
 
 
-@login_required
-@mission_is_member
-def marine_vectors_all(request, mission_user):
-    """
-    Get all the current Total Drift Vectors as geojson
-    """
-    return to_geojson(MarineTotalDriftVector, MarineTotalDriftVector.all_current(mission_user.mission))
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_member, name="dispatch")
+class MarineVectorsAllView(View):
+    """Current drift vectors for a mission."""
+
+    def get(self, request, mission_user):
+        """
+        Get all the current Total Drift Vectors as geojson
+        """
+        return to_geojson(MarineTotalDriftVector, MarineTotalDriftVector.all_current(mission_user.mission))
 
 
-@cross_mission_read
-def marine_vectors_all_user(request, current_only):
-    """
-    Get all the current Total Drift Vectors as geojson (for all missions)
-    """
-    vectors = MarineTotalDriftVector.all_current_user(request.user, current_only=current_only)
-    return to_geojson(MarineTotalDriftVector, restrict_to_token_organization(request, vectors))
+@method_decorator(cross_mission_read, name="dispatch")
+class MarineVectorsAllUserView(View):
+    """Current drift vectors across visible missions."""
 
-
-@login_required
-@mission_is_member
-def marine_sac(request, mission_user):
-    """
-    Show the Marine Search Area Calculation Sheet
-    """
-    data = {
-        'mission': mission_user.mission,
-    }
-
-    return render(request, 'marinesar_sac.html', data)
+    def get(self, request, current_only):
+        """
+        Get all the current Total Drift Vectors as geojson (for all missions)
+        """
+        vectors = MarineTotalDriftVector.all_current_user(request.user, current_only=current_only)
+        return to_geojson(MarineTotalDriftVector, restrict_to_token_organization(request, vectors))

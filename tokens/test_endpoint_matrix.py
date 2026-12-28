@@ -18,8 +18,11 @@ def supported_methods(match, url):
     """Return application methods, excluding Django's implicit HEAD and OPTIONS."""
     view = getattr(match.func, 'view_class', None)
     if view:
-        return {method.upper() for method in view.http_method_names
-                if method not in ('head', 'options') and hasattr(view, method)}
+        methods = {method.upper() for method in view.http_method_names
+                   if method not in ('head', 'options') and hasattr(view, method)}
+        if match.url_name in QUERY_STRING_TOKEN_URL_NAMES and 'GET' in methods and 'head' in view.http_method_names:
+            methods.add('HEAD')
+        return methods
 
     # Probe Django's method decorators before login. Some views build their
     # own 405 response inside login_required, so give them a signed-in user.
