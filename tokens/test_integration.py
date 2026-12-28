@@ -9,7 +9,7 @@ from assets.models import AssetStatusValue
 from assets.tests import AssetsHelpers
 from data.models import AssetPointTime
 from organization.tests import OrganizationFunctions
-from mission.models import MissionAsset, MissionAssetStatus, MissionAssetStatusValue
+from mission.models import MissionAsset, MissionAssetStatus, MissionAssetStatusValue, MissionOrganization
 from mission.tests import MissionFunctions
 from smm.tests import SMMTestUsers
 from timeline.models import TimeLineEntry
@@ -247,6 +247,51 @@ class TokenProtectedViewTestCase(TestCase):
                 )
                 self.assertEqual(response.status_code, status)
 
+        listed = self.client.get('/mission/list/', **self.bearer(raw)).json()['missions']
+        self.assertEqual([row['id'] for row in listed], [int(self.mission.mission_pk)])
+        writer, _ = create_api_token(
+            self.smm.user1, scope_type=SCOPE_ALL_MISSIONS, organization_id=organization.org_id, can_write=True,
+        )
+        self.assertEqual(self.client.post('/mission/new/', {'mission_name': 'outside'}, **self.bearer(writer)).status_code, 403)
+
+    def test_list_missions_through_organization(self):
+        """Indirect access ends when the mission removes the organization."""
+        organization = OrganizationFunctions(self.smm).create_organization()
+        organization.add_user(user=self.smm.user2.username)
+        self.mission.add_organization(organization)
+        raw, _ = create_api_token(self.smm.user2)
+        listed = self.client.get('/mission/list/', **self.bearer(raw)).json()['missions']
+        self.assertEqual([row['id'] for row in listed], [int(self.mission.mission_pk)])
+        self.assertFalse(listed[0]['admin'])
+        MissionOrganization.objects.filter(organization_id=organization.org_id).update(removed=timezone.now())
+        self.assertEqual(self.client.get('/mission/list/', **self.bearer(raw)).json()['missions'], [])
+
+    def test_create_and_list_missions(self):
+        """A token can discover and inspect a new mission without a session."""
+        client = Client(enforce_csrf_checks=True)
+        raw, _ = create_api_token(self.smm.user2, scope_type=SCOPE_ALL_MISSIONS, can_write=True)
+        response = client.post('/mission/new/', {'mission_name': 'Rescue', 'mission_description': 'Coast'},
+                               content_type='application/json', **self.bearer(raw))
+        self.assertEqual(response.status_code, 201)
+        mission = response.json()['mission']
+        self.assertEqual(mission['creator'], self.smm.user2.username)
+        self.assertTrue(mission['admin'])
+        self.assertEqual(client.get('/mission/list/?only=active', HTTP_X_API_KEY=raw).json()['missions'], [mission])
+        self.assertEqual(client.get('/mission/list/?only=closed', HTTP_X_API_KEY=raw).json()['missions'], [])
+        details = client.get(f"/mission/{mission['id']}/details/", HTTP_ACCEPT='application/json', **self.bearer(raw))
+        self.assertEqual(details.json()['mission'], mission)
+
+    def test_mission_creation_validation_and_scope(self):
+        """Reject invalid inputs and grants confined to an existing mission."""
+        raw, _ = create_api_token(self.smm.user1, scope_type=SCOPE_MISSION, mission=self.mission.get_object(), can_write=True)
+        self.assertEqual(self.client.get('/mission/list/', **self.bearer(raw)).status_code, 403)
+        self.assertEqual(self.client.post('/mission/new/', {'mission_name': 'outside'}, **self.bearer(raw)).status_code, 403)
+        writer, _ = create_api_token(self.smm.user1, can_read=False, can_write=True)
+        invalid = self.client.post('/mission/new/', {}, HTTP_X_API_KEY=writer)
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn('mission_name', invalid.json()['errors'])
+        self.assertEqual(self.client.post('/mission/new/', {'mission_name': 'Valid'}, HTTP_X_API_KEY=writer).status_code, 201)
+
     def test_asset_management_requires_admin_token(self):
         """
         An organization admin must also grant the token admin permission.
@@ -271,8 +316,8 @@ class TokenProtectedViewTestCase(TestCase):
         raw, _ = create_api_token(owner, can_write=True, can_admin=True)
         client = Client(enforce_csrf_checks=True)
         self.assertEqual(client.get('/admin/', **self.bearer(raw)).status_code, 403)
-        self.assertEqual(client.get('/mission/list/', **self.bearer(raw)).status_code, 403)
-        self.assertEqual(self.client.post('/mission/new/', **self.bearer(raw)).status_code, 403)
+        self.assertEqual(client.get('/', **self.bearer(raw)).status_code, 403)
+        self.assertEqual(client.get('/mission/new/', **self.bearer(raw)).status_code, 403)
 
     def test_bearer_scheme_and_spacing(self):
         """
