@@ -144,79 +144,88 @@ class MissionDetailsView(View):
         return render(request, 'mission_details.html', data)
 
 
-@require_POST
-@login_required
-@mission_is_admin
-def mission_close(request, mission_user):
-    """
-    Close a Mission
-    """
-    if mission_user.mission.closed is not None:
+@method_decorator(require_POST, name="dispatch")
+@method_decorator(login_required, name="dispatch")
+@method_decorator(mission_is_admin, name="dispatch")
+class MissionCloseView(View):
+    """Close a mission and release its assets."""
+
+    def post(self, request, mission_user):
+        """
+        Close a Mission
+        """
+        if mission_user.mission.closed is not None:
+            return redirect(f"/mission/{mission_user.mission.pk}/details/")
+
+        mission_user.mission.closed = timezone.now()
+        mission_user.mission.closed_by = request.user
+        mission_user.mission.save()
+
+        # Tell all the assets, and free them from this mission
+        assets = MissionAsset.objects.filter(mission=mission_user.mission, removed__isnull=True)
+        for mission_asset in assets:
+            command = AssetCommand(asset=mission_asset.asset, issued_by=mission_user.user, command='MC', reason='The Mission was Closed', mission=mission_user.mission)
+            command.save()
+            mission_asset.remover = request.user
+            mission_asset.removed = timezone.now()
+            mission_asset.save()
+            timeline_record_mission_asset_remove(mission_user.mission, request.user, asset=mission_asset.asset)
+
         return redirect(f"/mission/{mission_user.mission.pk}/details/")
 
-    mission_user.mission.closed = timezone.now()
-    mission_user.mission.closed_by = request.user
-    mission_user.mission.save()
 
-    # Tell all the assets, and free them from this mission
-    assets = MissionAsset.objects.filter(mission=mission_user.mission, removed__isnull=True)
-    for mission_asset in assets:
-        command = AssetCommand(asset=mission_asset.asset, issued_by=mission_user.user, command='MC', reason='The Mission was Closed', mission=mission_user.mission)
-        command.save()
-        mission_asset.remover = request.user
-        mission_asset.removed = timezone.now()
-        mission_asset.save()
-        timeline_record_mission_asset_remove(mission_user.mission, request.user, asset=mission_asset.asset)
+@method_decorator(login_required, name="dispatch")
+@method_decorator(ensure_csrf_cookie, name="dispatch")
+class MissionListView(View):
+    """Mission selection page."""
 
-    return redirect(f"/mission/{mission_user.mission.pk}/details/")
+    def get(self, request):
+        """
+        List missions this user can select from.
+        """
+        return render(request, 'mission_list.html')
 
 
-@login_required
-@ensure_csrf_cookie
-def mission_list(request):
-    """
-    List missions this user can select from.
-    """
-    return render(request, 'mission_list.html')
+@method_decorator(login_required, name="dispatch")
+class MissionListDataView(View):
+    """Direct and organization memberships for the mission selector."""
 
+    def get(self, request):
+        """
+        Provide data for all the missions this user is a member of
+        """
+        exclude_closed = False
+        exclude_open = False
+        if request.method == 'GET':
+            only = request.GET.get('only', '')
+            if only == 'active':
+                exclude_closed = True
+            elif only == 'closed':
+                exclude_open = True
 
-@login_required
-def mission_list_data(request):
-    """
-    Provide data for all the missions this user is a member of
-    """
-    exclude_closed = False
-    exclude_open = False
-    if request.method == 'GET':
-        only = request.GET.get('only', '')
-        if only == 'active':
-            exclude_closed = True
-        elif only == 'closed':
-            exclude_open = True
+        user_missions = MissionUser.objects.filter(user=request.user)
+        organization_missions = MissionOrganization.objects.filter(organization__in=[organization_member.organization for organization_member in OrganizationMember.user_current(user=request.user)])
+        organization_missions = organization_missions.exclude(mission__in=[user_mission.mission for user_mission in user_missions])
+        organization_missions = organization_missions.distinct('mission')
+        if exclude_closed:
+            organization_missions = organization_missions.exclude(mission__closed__isnull=False)
+            user_missions = user_missions.exclude(mission__closed__isnull=False)
+        if exclude_open:
+            organization_missions = organization_missions.exclude(mission__closed__isnull=True)
+            user_missions = user_missions.exclude(mission__closed__isnull=True)
 
-    user_missions = MissionUser.objects.filter(user=request.user)
-    organization_missions = MissionOrganization.objects.filter(organization__in=[organization_member.organization for organization_member in OrganizationMember.user_current(user=request.user)])
-    organization_missions = organization_missions.exclude(mission__in=[user_mission.mission for user_mission in user_missions])
-    organization_missions = organization_missions.distinct('mission')
-    if exclude_closed:
-        organization_missions = organization_missions.exclude(mission__closed__isnull=False)
-        user_missions = user_missions.exclude(mission__closed__isnull=False)
-    if exclude_open:
-        organization_missions = organization_missions.exclude(mission__closed__isnull=True)
-        user_missions = user_missions.exclude(mission__closed__isnull=True)
-
-    missions = [
-        user_mission.mission.as_object(user_mission.is_admin())
-        for user_mission in user_missions
-    ]
-    missions.extend(
-        organization_mission.mission.as_object(False)
-        for organization_mission in organization_missions
-    )
-    data = {
-        'missions': missions,
-    }
-    return JsonResponse(data)
+        missions = [
+            user_mission.mission.as_object(user_mission.is_admin())
+            for user_mission in user_missions
+        ]
+        missions.extend(
+            organization_mission.mission.as_object(False)
+            for organization_mission in organization_missions
+        )
+        data = {
+            'missions': missions,
+        }
+        return JsonResponse(data)
 
 
 @method_decorator(login_required, name="dispatch")

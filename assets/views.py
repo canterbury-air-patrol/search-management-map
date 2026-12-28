@@ -4,7 +4,7 @@ Views for assets
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.http import Http404, HttpResponseForbidden, HttpResponseNotAllowed, JsonResponse
+from django.http import Http404, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.utils.decorators import method_decorator
 from django.views import View
@@ -110,19 +110,20 @@ def _create_asset(request, *, name, asset_type, owner, organization):
     return JsonResponse(asset.as_object(status=None), status=201)
 
 
-@token_auth_allowed
-@login_required
-def assets_status_value_list(request):
-    """
-    List or create asset status values.
-    """
-    if request.method == 'POST':
+@method_decorator(token_auth_allowed, name="dispatch")
+@method_decorator(login_required, name="dispatch")
+class AssetStatusValuesView(View):
+    """List or create asset status values."""
+
+    http_method_names = ['get', 'post']
+
+    def post(self, request):
+        """Add a status value to the catalog."""
         return create_catalog_entry(request, AssetStatusValue)
 
-    if request.method != 'GET':
-        return HttpResponseNotAllowed(['GET', 'POST'])
-
-    return JsonResponse({'values': [v.as_object() for v in AssetStatusValue.objects.all()]})
+    def get(self, request):
+        """Return the available status values."""
+        return JsonResponse({'values': [v.as_object() for v in AssetStatusValue.objects.all()]})
 
 
 @method_decorator(login_required, name="dispatch")
