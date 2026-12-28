@@ -81,6 +81,8 @@ Choose one literal alternative in square brackets. For example,
 
 | Path | Methods | Scope | Owner requirements and variants |
 |---|---|---|---|
+| `/mission/list/` | GET | Aggregate | JSON. Optional `only=active` or `only=closed`. |
+| `/mission/new/` | POST | `global` or unqualified `all_missions` | Send `mission_name` and optional `mission_description` as JSON or form fields. Tokens receive 201 with a `mission` object. The owner becomes mission admin. |
 | `/mission/{mission_id}/details/` | GET | Mission | Both |
 | `/mission/{mission_id}/map/` | GET | Mission | HTML |
 | `/mission/{mission_id}/timeline/` | GET, POST | Mission | Both. POST requires open. |
@@ -174,8 +176,7 @@ revoked or invalid credential and an inactive owner.
 | `/tokens/{token_id}/revoke/` | POST | Own credential |
 | `/organization/` | POST | Create organization |
 | `/` | GET | Mission selector |
-| `/mission/list/` | GET | Visible missions |
-| `/mission/new/` | GET, POST | Mission creation |
+| `/mission/new/` | GET | Mission creation form |
 | `/mission/[all,current]/map/` | GET | Aggregate map |
 | `/map/tile/layers/` | GET | Tile layers |
 | `/icons/` | GET | Icon index |

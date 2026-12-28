@@ -111,6 +111,20 @@ Tokens default to read access only. Set `can_read`, `can_write` and `can_admin`
 explicitly as needed. Admin requires write. Set `expires` to a future ISO 8601
 timestamp with an offset. If omitted, the server uses its configured default or maximum.
 
+To create and view missions, issue an `all_missions` token with `can_read` and
+`can_write` enabled and no organization restriction. Set `SMM_URL` to the
+server URL and `SMM_TOKEN` to the secret.
+
+```sh
+curl -H "Authorization: Bearer $SMM_TOKEN" \
+  --json '{"mission_name":"Coastal search"}' "$SMM_URL/mission/new/"
+curl -H "Authorization: Bearer $SMM_TOKEN" "$SMM_URL/mission/list/"
+```
+
+Creation returns HTTP 201. Use the returned `mission.id` in
+`GET /mission/{id}/details/` with the same authorization header and
+`Accept: application/json` to retrieve details.
+
 Set `TOKEN_DEFAULT_DAYS` and `TOKEN_MAX_DAYS` in the server environment
 to whole days from 1 through 36500 using only ASCII digits (no signs,
 spaces or separators). The default cannot exceed the maximum.

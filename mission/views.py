@@ -29,9 +29,11 @@ from timeline.helpers import can_change_timeline_entry, timeline_record_create, 
     timeline_record_mission_organization_add, timeline_record_mission_organization_update, \
     timeline_record_mission_user_add, timeline_record_mission_user_update, \
     timeline_record_mission_asset_add, timeline_record_mission_asset_remove, timeline_record_mission_asset_status
-from tokens.helpers import cross_mission_read, restrict_to_token_organization, token_auth_allowed
+from smm.api_helpers import request_data
+from tokens.models import SCOPE_ALL_MISSIONS, SCOPE_GLOBAL
+from tokens.helpers import cross_mission_read, get_api_token, restrict_to_token_organization, token_auth_allowed
 
-from .models import Mission, MissionExternalReference, MissionUser, MissionAsset, MissionAssetType, MissionOrganization, MissionAssetStatus, MissionAssetStatusValue, AssetCommand
+from .models import MissionExternalReference, MissionUser, MissionAsset, MissionAssetType, MissionOrganization, MissionAssetStatus, MissionAssetStatusValue, AssetCommand
 from .forms import AssetCommandForm, MissionForm, MissionUserForm, MissionAssetForm, MissionOrganizationForm
 from .decorators import mission_asset_status_access
 from .decorators import get_user_from_id, mission_admin_required, mission_can_add_organization, mission_can_add_user, mission_is_member, mission_is_admin, mission_open_required
@@ -186,7 +188,7 @@ class MissionListView(View):
         return render(request, 'mission_list.html')
 
 
-@method_decorator(login_required, name="dispatch")
+@method_decorator(cross_mission_read, name="dispatch")
 class MissionListDataView(View):
     """Direct and organization memberships for the mission selector."""
 
@@ -194,25 +196,16 @@ class MissionListDataView(View):
         """
         Provide data for all the missions this user is a member of
         """
-        exclude_closed = False
-        exclude_open = False
-        if request.method == 'GET':
-            only = request.GET.get('only', '')
-            if only == 'active':
-                exclude_closed = True
-            elif only == 'closed':
-                exclude_open = True
-
-        user_missions = MissionUser.objects.filter(user=request.user)
-        organization_missions = MissionOrganization.objects.filter(organization__in=[organization_member.organization for organization_member in OrganizationMember.user_current(user=request.user)])
-        organization_missions = organization_missions.exclude(mission__in=[user_mission.mission for user_mission in user_missions])
-        organization_missions = organization_missions.distinct('mission')
-        if exclude_closed:
-            organization_missions = organization_missions.exclude(mission__closed__isnull=False)
-            user_missions = user_missions.exclude(mission__closed__isnull=False)
-        if exclude_open:
-            organization_missions = organization_missions.exclude(mission__closed__isnull=True)
-            user_missions = user_missions.exclude(mission__closed__isnull=True)
+        user_missions = restrict_to_token_organization(request, MissionUser.objects.filter(user=request.user))
+        organization_missions = MissionOrganization.objects.filter(
+            organization_id__in=OrganizationMember.user_current(user=request.user).values('organization_id'),
+            removed__isnull=True,
+        ).exclude(mission_id__in=user_missions.values('mission_id')).distinct('mission')
+        organization_missions = restrict_to_token_organization(request, organization_missions)
+        only = request.GET.get('only')
+        if only in ('active', 'closed'):
+            user_missions = user_missions.filter(mission__closed__isnull=only == 'active')
+            organization_missions = organization_missions.filter(mission__closed__isnull=only == 'active')
 
         missions = [
             user_mission.mission.as_object(user_mission.is_admin())
@@ -236,19 +229,31 @@ class MissionNewView(View):
         """Render the mission creation form."""
         return render(request, 'mission_create.html', {'form': MissionForm()})
 
+    @token_auth_allowed
     def post(self, request):
-        """Handle mission creation form submission."""
-        form = MissionForm(request.POST)
-        if form.is_valid():
-            mission = Mission(
-                mission_name=form.cleaned_data['mission_name'],
-                mission_description=form.cleaned_data['mission_description'],
-                creator=request.user,
-            )
+        """Create a mission and its first administrator together."""
+        token = get_api_token(request)
+        if token is not None and (token.scope_type not in (SCOPE_GLOBAL, SCOPE_ALL_MISSIONS) or token.organization_id is not None):
+            return HttpResponseForbidden()
+
+        data, error = request_data(request)
+        if error:
+            return JsonResponse({'error': error}, status=400)
+        as_json = token is not None or request.content_type == 'application/json'
+        form = MissionForm(data)
+        if not form.is_valid():
+            if as_json:
+                return JsonResponse({'errors': form.errors}, status=400)
+            return render(request, 'mission_create.html', {'form': form})
+
+        with transaction.atomic():
+            mission = form.save(commit=False)
+            mission.creator = request.user
             mission.save()
-            MissionUser(mission=mission, user=request.user, permissions_admin=True, creator=request.user).save()
-            return redirect(f'/mission/{mission.pk}/details/')
-        return render(request, 'mission_create.html', {'form': form})
+            MissionUser.objects.create(mission=mission, user=request.user, permissions_admin=True, creator=request.user)
+        if as_json:
+            return JsonResponse({'mission': mission.as_object(True)}, status=201)
+        return redirect(f'/mission/{mission.pk}/details/')
 
 
 @method_decorator(login_required, name="dispatch")
