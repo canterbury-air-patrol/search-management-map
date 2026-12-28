@@ -359,6 +359,9 @@ class SearchTestCase(TestCase):
         for leg, (start, end) in enumerate(zip(vertices, vertices[1:])):
             for step in range(70):
                 index = 2 * (leg * 70 + step)
+                # Haversine uses a sphere while PostGIS uses the WGS84 ellipsoid.
+                width = haversine(track[index][::-1], track[index + 1][::-1], unit=Unit.METERS)
+                self.assertAlmostEqual(width, 1000, delta=5)
                 centre = tuple((a + b) / 2 for a, b in zip(track[index], track[index + 1]))
                 fraction = step * 200 / 13738
                 expected = tuple(a + (b - a) * fraction for a, b in zip(start, end))
