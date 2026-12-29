@@ -9,7 +9,7 @@ RUN npm run build-only
 # Stage 2: App source — shared between builder and runtime; local_settings.py
 # is excluded via .dockerignore so it is never baked in here. The runtime
 # entrypoint generates it from the template at container start.
-FROM python:3.13-slim AS app-source
+FROM python:3.14-slim-trixie AS app-source
 WORKDIR /code
 COPY manage.py setup-db.sh ./
 COPY smm/ ./smm/
@@ -28,7 +28,7 @@ COPY tokens/ ./tokens/
 COPY docs/token-endpoints.md ./docs/
 
 # Stage 3: Build Python venv and collect static files
-FROM python:3.13-slim AS python-builder
+FROM python:3.14-slim-trixie AS python-builder
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential libgdal-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /code
 COPY requirements.txt ./
@@ -44,7 +44,7 @@ RUN cp smm/local_settings.py.template smm/local_settings.py && \
     mkdir -p images/full images/thumbnail
 
 # Stage 4: Runtime image
-FROM python:3.13-slim
+FROM python:3.14-slim-trixie
 ENV PYTHONUNBUFFERED=1
 RUN apt-get update && apt-get install -y --no-install-recommends libgdal36 && rm -rf /var/lib/apt/lists/*
 WORKDIR /code
