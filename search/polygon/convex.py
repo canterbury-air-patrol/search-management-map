@@ -86,16 +86,24 @@ def decomp(lrng):
     concave_points = lrng_concave_points(lrng)
     convex_points = lrng_convex_points(lrng)
 
-    for pt1 in concave_points:
-        for pt0 in convex_points:
-            if cansee(pt0, pt1, lrng):
-                # pylint: disable=W1114
-                left = sublrng(pt0, pt1, lrng)
-                right = sublrng(pt1, pt0, lrng)
-                tmp = decomp(left) + decomp(right)
-                if (len(tmp) < ndiags or ndiags == 0):
-                    min_convex = tmp
-                    ndiags = len(tmp)
+    diagonals = [(pt0, pt1)
+                 for pt1 in concave_points
+                 for pt0 in convex_points
+                 if cansee(pt0, pt1, lrng)]
+    # Only cut through the area itself. A ring that crosses itself may have
+    # no such cut, so fall back to any visible pair.
+    inside = [(pt0, pt1)
+              for pt0, pt1 in diagonals
+              if midpoint_inside(pt0, pt1, lrng)]
+
+    for pt0, pt1 in inside or diagonals:
+        # pylint: disable=W1114
+        left = sublrng(pt0, pt1, lrng)
+        right = sublrng(pt1, pt0, lrng)
+        tmp = decomp(left) + decomp(right)
+        if (len(tmp) < ndiags or ndiags == 0):
+            min_convex = tmp
+            ndiags = len(tmp)
 
     if concave_points:
         return min_convex
@@ -132,6 +140,21 @@ def cansee(pt0, pt1, lrng):
     if intersect:
         return False
     return True
+
+
+def midpoint_inside(pt0, pt1, lrng):
+    """ Returns true if the midpoint between pt0 and pt1 is inside lrng.
+    For a line that doesn't cross lrng, this means the whole line is inside."""
+    mid_x = (pt0[0] + pt1[0]) / 2
+    mid_y = (pt0[1] + pt1[1]) / 2
+
+    # Count the edges crossed by a horizontal line from the midpoint
+    inside = False
+    for (x_0, y_0), (x_1, y_1) in zip(lrng[:-1], lrng[1:]):
+        if (y_0 > mid_y) != (y_1 > mid_y):
+            if mid_x < x_0 + (x_1 - x_0) * (mid_y - y_0) / (y_1 - y_0):
+                inside = not inside
+    return inside
 
 
 def sublrng(pt0, pt1, lrng):
