@@ -133,6 +133,15 @@ class TestConvex(unittest.TestCase):
                          [(0, 0), (0, 2), (4, 2), (4, 0),
                           (3, 0), (1, 0)])
 
+        # Same shape as lrng1, drawn starting at the reflex point
+        lrng2 = LinearRing((
+            (2, 1), (1, 0), (0, 0), (0, 2), (4, 2), (4, 0),
+            (3, 0), (2, 1)))
+
+        self.assertEqual(lrng_convex_points(lrng2),
+                         [(1, 0), (0, 0), (0, 2), (4, 2), (4, 0),
+                          (3, 0)])
+
     def test_cansee(self):
         """ Test cansee returns whether aaa line can be drawn
         between points, pt0 and pt1
@@ -288,6 +297,15 @@ class TestConvex(unittest.TestCase):
                        (172.59075164794922, -43.45815253147134)]
         lrng_meters = conv_lonlat_to_meters(lrng_lonlat)
         creep_line_concave(lrng_meters, width_meters)
+
+    def test_creep_line_concave_any_start(self):
+        """ Test an area can be searched whichever corner is drawn first. """
+        points = [(5, 3), (3, 0), (5, 4), (5, 5), (6, 0)]
+
+        for i in range(len(points)):
+            ring = points[i:] + points[:i]
+            lrng0 = LinearRing(ring + ring[:1])
+            self.assertGreater(len(creep_line_concave(lrng0, 0.5)), 2)
 
     def test_perimeter_subarray(self):
         """ Test perimetere subarray generation. """
