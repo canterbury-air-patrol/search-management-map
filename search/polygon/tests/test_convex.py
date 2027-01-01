@@ -5,7 +5,7 @@ UnitTests for Convex Polygon module
 
 import unittest
 import math
-from django.contrib.gis.geos import LineString, LinearRing, Point
+from django.contrib.gis.geos import LineString, LinearRing, Point, Polygon
 from search.polygon.convex import (pt_relv,
                                    pt_corner_relv,
                                    vec_cosine_rule,
@@ -13,6 +13,7 @@ from search.polygon.convex import (pt_relv,
                                    lrng_concave_points,
                                    lrng_convex_points,
                                    cansee,
+                                   midpoint_inside,
                                    sublrng,
                                    decomp,
                                    creep_line,
@@ -231,6 +232,45 @@ class TestConvex(unittest.TestCase):
 
         result0 = decomp(lrng0)
         self.assertEqual(len(result0), 2)
+
+    def test_midpoint_inside(self):
+        """ Test midpoint_inside tells a cut through the area
+        from a line across a notch in its edge. """
+        # Square with a notch (1 reflex point @ (2,1))
+        lrng0 = LinearRing((
+            (0, 0), (0, 2), (4, 2), (4, 0),
+            (3, 0), (2, 1), (1, 0), (0, 0)))
+
+        self.assertTrue(midpoint_inside((2, 1), (0, 2), lrng0))
+        self.assertFalse(midpoint_inside((1, 0), (3, 0), lrng0))
+
+        lrng0.reverse()
+        self.assertTrue(midpoint_inside((2, 1), (0, 2), lrng0))
+        self.assertFalse(midpoint_inside((1, 0), (3, 0), lrng0))
+
+    def test_decomp_stays_inside(self):
+        """ Test an area curved around a bay isn't split across the bay. """
+        points = [(0, 0), (500, 900), (1000, 0), (800, 250),
+                  (600, 350), (400, 350), (200, 250), (0, 0)]
+
+        for ring in (points, points[::-1]):
+            lrng0 = LinearRing(ring)
+            result0 = decomp(lrng0)
+            # Pieces outside the ring or overlapping each other add area
+            self.assertAlmostEqual(sum(Polygon(piece).area for piece in result0),
+                                   Polygon(lrng0).area)
+
+            # The path must not enter the bay
+            path = creep_line_concave(lrng0, 50)
+            for pt_a, pt_b in zip(path[:-1], path[1:]):
+                mid = ((pt_a[0] + pt_b[0]) / 2, (pt_a[1] + pt_b[1]) / 2)
+                self.assertFalse(400 < mid[0] < 600 and mid[1] < 340)
+
+    def test_decomp_self_crossing(self):
+        """ Test a ring that crosses itself is still split. """
+        lrng0 = LinearRing((
+            (0, 0), (10, 10), (10, 0), (0, 10), (5, 15), (0, 0)))
+        self.assertTrue(decomp(lrng0))
 
     def test_creep_line(self):
         """ Test creeping line generation over convex LinearRing. """
