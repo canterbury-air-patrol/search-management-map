@@ -10,6 +10,10 @@ from django.http import HttpResponseBadRequest
 class InvalidInput(ValueError):
     """A request value is missing or unusable. The message is shown to the client."""
 
+    def __init__(self, message):
+        super().__init__(message)
+        self.message = message
+
 
 def invalid_input_response(func):
     """
@@ -20,7 +24,7 @@ def invalid_input_response(func):
         try:
             return func(*args, **kwargs)
         except InvalidInput as error:
-            return HttpResponseBadRequest(str(error), content_type='text/plain')
+            return HttpResponseBadRequest(error.message, content_type='text/plain')
     return wrapper_invalid_input
 
 
