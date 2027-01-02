@@ -54,7 +54,7 @@ def get_float(data, name, minimum=None, maximum=None):
         value = float(get_required(data, name))
     except InvalidInput:
         raise
-    except ValueError as error:
+    except (TypeError, ValueError) as error:
         raise InvalidInput(f"{name} must be a number") from error
     if not math.isfinite(value):
         raise InvalidInput(f"{name} must be a number")
@@ -69,7 +69,7 @@ def get_int(data, name, minimum=None, maximum=None):
         value = int(get_required(data, name))
     except InvalidInput:
         raise
-    except ValueError as error:
+    except (TypeError, ValueError) as error:
         raise InvalidInput(f"{name} must be a whole number") from error
     return _check_range(name, value, minimum, maximum)
 
