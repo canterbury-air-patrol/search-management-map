@@ -7,10 +7,11 @@ These views should only relate to presentation of the UI
 from django.core.exceptions import PermissionDenied
 from django.db import connection as dbconn
 from django.contrib.auth.decorators import login_required
-from django.contrib.gis.geos import GEOSGeometry, LineString, Point
+from django.contrib.gis.geos import GEOSGeometry, LineString
 from django.http import HttpResponseNotFound, HttpResponse
 from django.shortcuts import render, get_object_or_404
 from django.utils import timezone
+from django.utils.dateparse import parse_time
 from django.utils.decorators import method_decorator
 from django.views import View
 
@@ -18,6 +19,7 @@ from data.decorators import data_get_mission_id
 from data.models import GeoTimeLabel
 from data.view_helpers import to_geojson
 from mission.decorators import mission_is_member, mission_open_required
+from smm.input_helpers import InvalidInput, get_float, get_id, get_int, get_point, get_required, invalid_input_response
 from tokens.helpers import cross_mission_read, restrict_to_token_organization
 
 from .decorators import total_drift_from_type_id
@@ -33,6 +35,30 @@ def convert_time(time_value):
     return f'{time_value[:2]}:{time_value[2:4]}'
 
 
+def get_time(data, name):
+    """
+    Get a required time of day, as entered by the user
+    """
+    try:
+        value = parse_time(convert_time(get_required(data, name)))
+    except InvalidInput:
+        raise
+    except ValueError:
+        value = None
+    if value is None:
+        raise InvalidInput(f"{name} must be a time")
+    return value
+
+
+def get_distance(data, name):
+    """
+    Get a required distance in nautical miles, converted to meters
+
+    PostGIS can't project further than half way around the world.
+    """
+    return get_float(data, name, minimum=-10800, maximum=10800) * 1852
+
+
 @method_decorator(login_required, name="dispatch")
 @method_decorator(mission_is_member, name="dispatch")
 class MarineWorksheetView(View):
@@ -45,6 +71,7 @@ class MarineWorksheetView(View):
 
 @method_decorator(login_required, name="dispatch")
 @method_decorator(mission_is_member, name="dispatch")
+@method_decorator(invalid_input_response, name="dispatch")
 class MarineVectorCreateView(View):
     """Create a Marine Total Drift Vector (GET previews, POST saves)."""
 
@@ -55,36 +82,36 @@ class MarineVectorCreateView(View):
         vectors = []
         current_vectors = []
         wind_vectors = []
-        poi_id = user_data.get('poi_id')
+        poi_id = get_id(user_data, 'poi_id')
         # Scope the datum lookup to the current mission so a POI from another
         # mission cannot be attached as the datum (cross-mission data leakage).
         poi = get_object_or_404(GeoTimeLabel, pk=poi_id, geo_type='poi', mission=mission_user.mission)
-        lat = user_data.get('from_lat')
-        lng = user_data.get('from_lng')
-        start_point = Point(float(lng), float(lat))
-        leeway_multiplier = float(user_data.get('leeway_multiplier'))
-        leeway_modifier = float(user_data.get('leeway_modifier'))
-        curr_count = int(user_data.get('curr_total'))
+        start_point = get_point(user_data, 'from_lat', 'from_lng')
+        leeway_multiplier = get_float(user_data, 'leeway_multiplier', minimum=0)
+        leeway_modifier = get_float(user_data, 'leeway_modifier', minimum=0)
+        curr_count = get_int(user_data, 'curr_total', minimum=0)
         for i in range(curr_count):
-            time_from = user_data.get(f'curr_{i}_from')
-            time_to = user_data.get(f'curr_{i}_to')
-            bearing = int(user_data.get(f'curr_{i}_direction'))
-            distance = float(user_data.get(f'curr_{i}_distance')) * 1852
-            speed = float(user_data.get(f'curr_{i}_speed'))
+            time_from = get_time(user_data, f'curr_{i}_from')
+            time_to = get_time(user_data, f'curr_{i}_to')
+            bearing = get_int(user_data, f'curr_{i}_direction', minimum=0, maximum=360)
+            distance = get_distance(user_data, f'curr_{i}_distance')
+            speed = get_float(user_data, f'curr_{i}_speed', minimum=0)
             vector = {'order': i + 1, 'from': time_from, 'to': time_to, 'bearing': bearing, 'speed': speed, 'distance': distance}
             current_vectors.append(vector)
             vectors.append(vector)
-        wind_count = int(user_data.get('wind_total'))
+        wind_count = get_int(user_data, 'wind_total', minimum=0)
         for i in range(wind_count):
-            time_from = user_data.get(f'wind_{i}_from')
-            time_to = user_data.get(f'wind_{i}_to')
-            wind_from = user_data.get(f'wind_{i}_from_direction')
-            wind_speed = float(user_data.get(f'wind_{i}_speed'))
-            bearing = int(user_data.get(f'wind_{i}_direction'))
-            distance = float(user_data.get(f'wind_{i}_distance')) * 1852
+            time_from = get_time(user_data, f'wind_{i}_from')
+            time_to = get_time(user_data, f'wind_{i}_to')
+            wind_from = get_int(user_data, f'wind_{i}_from_direction', minimum=0, maximum=360)
+            wind_speed = get_float(user_data, f'wind_{i}_speed', minimum=0)
+            bearing = get_int(user_data, f'wind_{i}_direction', minimum=0, maximum=360)
+            distance = get_distance(user_data, f'wind_{i}_distance')
             vector = {'order': i + 1, 'from': time_from, 'to': time_to, 'wind_direction_from': wind_from, 'speed': wind_speed, 'bearing': bearing, 'distance': distance}
             wind_vectors.append(vector)
             vectors.append(vector)
+        if not vectors:
+            raise InvalidInput("At least one current or wind vector is required")
         points = [start_point]
         current_point = start_point
         query = (
@@ -110,13 +137,9 @@ class MarineVectorCreateView(View):
         if save:
             total_drift_vector.save()
             for current in current_vectors:
-                start_time = convert_time(str(current['from']))
-                end_time = convert_time(str(current['to']))
-                MarineTotalDriftVectorCurrent(total_drift=total_drift_vector, order=current['order'], start_time=start_time, end_time=end_time, direction=current['bearing'], speed=current['speed']).save()
+                MarineTotalDriftVectorCurrent(total_drift=total_drift_vector, order=current['order'], start_time=current['from'], end_time=current['to'], direction=current['bearing'], speed=current['speed']).save()
             for wind in wind_vectors:
-                start_time = convert_time(str(wind['from']))
-                end_time = convert_time(str(wind['to']))
-                MarineTotalDriftVectorWind(total_drift=total_drift_vector, order=wind['order'], start_time=start_time, end_time=end_time, wind_from_direction=wind['wind_direction_from'], wind_speed=wind['speed']).save()
+                MarineTotalDriftVectorWind(total_drift=total_drift_vector, order=wind['order'], start_time=wind['from'], end_time=wind['to'], wind_from_direction=wind['wind_direction_from'], wind_speed=wind['speed']).save()
         return total_drift_vector
 
     def get(self, request, mission_user):

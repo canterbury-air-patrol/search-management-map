@@ -2,6 +2,8 @@
 Tests for marinesar functionality
 """
 
+from datetime import time
+
 from django.test import TestCase
 from django.utils import timezone
 from django.contrib.gis.geos import Point, LineString
@@ -10,7 +12,7 @@ from data.models import GeoTimeLabel
 from mission.models import Mission, MissionUser
 from smm.tests import SMMTestUsers
 
-from .models import MarineTotalDriftVector
+from .models import MarineTotalDriftVector, MarineTotalDriftVectorWind
 
 
 class MarineVectorCreateTestCase(TestCase):
@@ -61,6 +63,31 @@ class MarineVectorCreateTestCase(TestCase):
         response = self.smm.client1.get(self._url(), self._payload(self.other_poi))
         self.assertEqual(response.status_code, 404)
         self.assertEqual(MarineTotalDriftVector.objects.count(), 0)
+
+    def test_invalid_input(self):
+        """Missing and malformed values are rejected by preview and create."""
+        valid = {
+            **self._payload(self.poi),
+            'wind_total': 1, 'wind_0_from': '1200', 'wind_0_to': '1300', 'wind_0_from_direction': 270,
+            'wind_0_direction': 90, 'wind_0_distance': 1.0, 'wind_0_speed': 1.0,
+        }
+        cases = [{name: bad} for name in valid for bad in (None, 'bad') if (name, bad) != ('poi_id', None)]
+        cases += [
+            {'from_lat': 91}, {'leeway_multiplier': 'nan'}, {'leeway_modifier': -1}, {'curr_total': -1}, {'curr_total': 2},
+            {'curr_total': 0, 'wind_total': 0}, {'curr_0_from': '25:00'}, {'wind_0_to': '1299'}, {'curr_0_direction': 361},
+            {'curr_0_distance': 20000}, {'wind_0_speed': -1},
+        ]
+        for changes in cases:
+            data = {name: value for name, value in {**valid, **changes}.items() if value is not None}
+            for method in (self.smm.client1.get, self.smm.client1.post):
+                with self.subTest(method=method.__name__, changes=changes):
+                    self.assertEqual(method(self._url(), data).status_code, 400)
+        self.assertEqual(MarineTotalDriftVector.objects.count(), 0)
+        # Without any changes it is accepted, including times without a colon
+        response = self.smm.client1.post(self._url(), valid)
+        self.assertEqual(response.status_code, 200)
+        wind = MarineTotalDriftVectorWind.objects.get()
+        self.assertEqual((wind.start_time, wind.end_time), (time(12), time(13)))
 
 
 class MarineVectorClosedMissionTestCase(TestCase):
