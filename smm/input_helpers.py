@@ -74,6 +74,13 @@ def get_int(data, name, minimum=None, maximum=None):
     return _check_range(name, value, minimum, maximum)
 
 
+def get_id(data, name):
+    """
+    Get an object id, or None when it is missing so that the lookup finds nothing
+    """
+    return None if data.get(name) is None else get_int(data, name)
+
+
 def get_point(data, lat_name, lng_name):
     """
     Get a required position

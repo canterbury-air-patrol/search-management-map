@@ -42,6 +42,7 @@ from data.view_helpers import to_kml, to_geojson
 from mission.models import MissionAsset, AssetCommand
 from mission.decorators import mission_is_member, mission_is_member_open, mission_asset_get_mission, mission_asset_get, mission_user_get, mission_closed_response
 from mission.helpers import user_can_command_asset
+from smm.input_helpers import InvalidInput, get_float, get_id, get_int, invalid_input_response
 from timeline.helpers import timeline_record_search_finished
 from tokens.helpers import (
     cross_mission_read,
@@ -79,12 +80,26 @@ def get_search_datum(request, geo_id, geo_type):
     return geo
 
 
+# PostGIS can't project further than half way around the world, and the last
+# corner of an expanding box is sqrt(2) * iterations * sweep width away.
+MAX_WIDTH = 100000
+MAX_ITERATIONS = 100
+
+
 def _parse_first_bearing(value) -> int:
     """Return value as int, defaulting to 0 for missing or non-numeric input."""
     try:
-        return int(value)
+        bearing = int(value)
     except (TypeError, ValueError):
         return 0
+    if not 0 <= bearing <= 360:
+        raise InvalidInput("first_bearing must be between 0 and 360")
+    return bearing
+
+
+def _parse_sweep_width(data) -> int:
+    """Return the sweep width in whole meters. Zero would never cover the area."""
+    return int(get_float(data, 'sweep_width', minimum=1, maximum=MAX_WIDTH))
 
 
 @method_decorator(login_required, name="dispatch")
@@ -401,125 +416,131 @@ def _save_search(request, create, params):
 
 @method_decorator(token_auth_allowed, name="dispatch")
 @method_decorator(login_required, name="dispatch")
+@method_decorator(invalid_input_response, name="dispatch")
 class SectorSearchCreateView(View):
     """Create a sector search"""
 
     def get(self, request):
         """Preview a sector search without saving"""
-        poi = get_search_datum(request, request.GET.get('poi_id'), 'poi')
-        asset_type = get_object_or_404(AssetType, pk=request.GET.get('asset_type_id'))
-        params = SearchParams(poi, asset_type, request.user, request.GET.get('sweep_width'))
+        poi = get_search_datum(request, get_id(request.GET, 'poi_id'), 'poi')
+        asset_type = get_object_or_404(AssetType, pk=get_id(request.GET, 'asset_type_id'))
+        params = SearchParams(poi, asset_type, request.user, _parse_sweep_width(request.GET))
         return to_geojson(Search, [Search.create_sector_search(params, save=False)])
 
     def post(self, request):
         """Create and save a sector search"""
-        poi = get_search_datum(request, request.POST.get('poi_id'), 'poi')
-        asset_type = get_object_or_404(AssetType, pk=request.POST.get('asset_type_id'))
-        params = SearchParams(poi, asset_type, request.user, request.POST.get('sweep_width'))
+        poi = get_search_datum(request, get_id(request.POST, 'poi_id'), 'poi')
+        asset_type = get_object_or_404(AssetType, pk=get_id(request.POST, 'asset_type_id'))
+        params = SearchParams(poi, asset_type, request.user, _parse_sweep_width(request.POST))
         return _save_search(request, Search.create_sector_search, params)
 
 
 @method_decorator(token_auth_allowed, name="dispatch")
 @method_decorator(login_required, name="dispatch")
+@method_decorator(invalid_input_response, name="dispatch")
 class ExpandingBoxSearchCreateView(View):
     """Create an expanding box search"""
 
     def get(self, request):
         """Preview an expanding box search without saving"""
-        poi = get_search_datum(request, request.GET.get('poi_id'), 'poi')
-        asset_type = get_object_or_404(AssetType, pk=request.GET.get('asset_type_id'))
-        sweep_width = float(request.GET.get('sweep_width'))
+        poi = get_search_datum(request, get_id(request.GET, 'poi_id'), 'poi')
+        asset_type = get_object_or_404(AssetType, pk=get_id(request.GET, 'asset_type_id'))
+        sweep_width = _parse_sweep_width(request.GET)
         first_bearing = _parse_first_bearing(request.GET.get('first_bearing'))
-        params = ExpandingBoxSearchParams(poi, asset_type, request.user, sweep_width, request.GET.get('iterations'), first_bearing)
+        params = ExpandingBoxSearchParams(poi, asset_type, request.user, sweep_width, get_int(request.GET, 'iterations', minimum=1, maximum=MAX_ITERATIONS), first_bearing)
         return to_geojson(Search, [Search.create_expanding_box_search(params, save=False)])
 
     def post(self, request):
         """Create and save an expanding box search"""
-        poi = get_search_datum(request, request.POST.get('poi_id'), 'poi')
-        asset_type = get_object_or_404(AssetType, pk=request.POST.get('asset_type_id'))
-        sweep_width = float(request.POST.get('sweep_width'))
+        poi = get_search_datum(request, get_id(request.POST, 'poi_id'), 'poi')
+        asset_type = get_object_or_404(AssetType, pk=get_id(request.POST, 'asset_type_id'))
+        sweep_width = _parse_sweep_width(request.POST)
         first_bearing = _parse_first_bearing(request.POST.get('first_bearing'))
-        params = ExpandingBoxSearchParams(poi, asset_type, request.user, sweep_width, request.POST.get('iterations'), first_bearing)
+        params = ExpandingBoxSearchParams(poi, asset_type, request.user, sweep_width, get_int(request.POST, 'iterations', minimum=1, maximum=MAX_ITERATIONS), first_bearing)
         return _save_search(request, Search.create_expanding_box_search, params)
 
 
 @method_decorator(token_auth_allowed, name="dispatch")
 @method_decorator(login_required, name="dispatch")
+@method_decorator(invalid_input_response, name="dispatch")
 class TrackLineSearchCreateView(View):
     """Create a track line search"""
 
     def get(self, request):
         """Preview a track line search without saving"""
-        line = get_search_datum(request, request.GET.get('line_id'), 'line')
-        asset_type = get_object_or_404(AssetType, pk=request.GET.get('asset_type_id'))
-        params = SearchParams(line, asset_type, request.user, request.GET.get('sweep_width'))
+        line = get_search_datum(request, get_id(request.GET, 'line_id'), 'line')
+        asset_type = get_object_or_404(AssetType, pk=get_id(request.GET, 'asset_type_id'))
+        params = SearchParams(line, asset_type, request.user, _parse_sweep_width(request.GET))
         return to_geojson(Search, [Search.create_track_line_search(params, save=False)])
 
     def post(self, request):
         """Create and save a track line search"""
-        line = get_search_datum(request, request.POST.get('line_id'), 'line')
-        asset_type = get_object_or_404(AssetType, pk=request.POST.get('asset_type_id'))
-        params = SearchParams(line, asset_type, request.user, request.POST.get('sweep_width'))
+        line = get_search_datum(request, get_id(request.POST, 'line_id'), 'line')
+        asset_type = get_object_or_404(AssetType, pk=get_id(request.POST, 'asset_type_id'))
+        params = SearchParams(line, asset_type, request.user, _parse_sweep_width(request.POST))
         return _save_search(request, Search.create_track_line_search, params)
 
 
 @method_decorator(token_auth_allowed, name="dispatch")
 @method_decorator(login_required, name="dispatch")
+@method_decorator(invalid_input_response, name="dispatch")
 class ShoreLineSearchCreateView(View):
     """Create a shore line search"""
 
     def get(self, request):
         """Preview a shore line search without saving"""
-        line = get_search_datum(request, request.GET.get('line_id'), 'line')
-        asset_type = get_object_or_404(AssetType, pk=request.GET.get('asset_type_id'))
-        params = SearchParams(line, asset_type, request.user, request.GET.get('sweep_width'))
+        line = get_search_datum(request, get_id(request.GET, 'line_id'), 'line')
+        asset_type = get_object_or_404(AssetType, pk=get_id(request.GET, 'asset_type_id'))
+        params = SearchParams(line, asset_type, request.user, _parse_sweep_width(request.GET))
         return to_geojson(Search, [Search.create_shore_line_search(params, save=False)])
 
     def post(self, request):
         """Create and save a shore line search"""
-        line = get_search_datum(request, request.POST.get('line_id'), 'line')
-        asset_type = get_object_or_404(AssetType, pk=request.POST.get('asset_type_id'))
-        params = SearchParams(line, asset_type, request.user, request.POST.get('sweep_width'))
+        line = get_search_datum(request, get_id(request.POST, 'line_id'), 'line')
+        asset_type = get_object_or_404(AssetType, pk=get_id(request.POST, 'asset_type_id'))
+        params = SearchParams(line, asset_type, request.user, _parse_sweep_width(request.POST))
         return _save_search(request, Search.create_shore_line_search, params)
 
 
 @method_decorator(token_auth_allowed, name="dispatch")
 @method_decorator(login_required, name="dispatch")
+@method_decorator(invalid_input_response, name="dispatch")
 class TrackCreepingLineSearchCreateView(View):
     """Create a track creeping line search"""
 
     def get(self, request):
         """Preview a track creeping line search without saving"""
-        line = get_search_datum(request, request.GET.get('line_id'), 'line')
-        asset_type = get_object_or_404(AssetType, pk=request.GET.get('asset_type_id'))
-        params = TrackLineCreepingSearchParams(line, asset_type, request.user, request.GET.get('sweep_width'), request.GET.get('width'))
+        line = get_search_datum(request, get_id(request.GET, 'line_id'), 'line')
+        asset_type = get_object_or_404(AssetType, pk=get_id(request.GET, 'asset_type_id'))
+        params = TrackLineCreepingSearchParams(line, asset_type, request.user, _parse_sweep_width(request.GET), int(get_float(request.GET, 'width', minimum=0, maximum=MAX_WIDTH)))
         return to_geojson(Search, [Search.create_track_line_creeping_search(params, save=False)])
 
     def post(self, request):
         """Create and save a track creeping line search"""
-        line = get_search_datum(request, request.POST.get('line_id'), 'line')
-        asset_type = get_object_or_404(AssetType, pk=request.POST.get('asset_type_id'))
-        params = TrackLineCreepingSearchParams(line, asset_type, request.user, request.POST.get('sweep_width'), request.POST.get('width'))
+        line = get_search_datum(request, get_id(request.POST, 'line_id'), 'line')
+        asset_type = get_object_or_404(AssetType, pk=get_id(request.POST, 'asset_type_id'))
+        params = TrackLineCreepingSearchParams(line, asset_type, request.user, _parse_sweep_width(request.POST), int(get_float(request.POST, 'width', minimum=0, maximum=MAX_WIDTH)))
         return _save_search(request, Search.create_track_line_creeping_search, params)
 
 
 @method_decorator(token_auth_allowed, name="dispatch")
 @method_decorator(login_required, name="dispatch")
+@method_decorator(invalid_input_response, name="dispatch")
 class PolygonCreepingLineSearchCreateView(View):
     """Create a polygon creeping line search"""
 
     def get(self, request):
         """Preview a polygon creeping line search without saving"""
-        poly = get_search_datum(request, request.GET.get('poly_id'), 'polygon')
-        asset_type = get_object_or_404(AssetType, pk=request.GET.get('asset_type_id'))
-        params = SearchParams(poly, asset_type, request.user, request.GET.get('sweep_width'))
+        poly = get_search_datum(request, get_id(request.GET, 'poly_id'), 'polygon')
+        asset_type = get_object_or_404(AssetType, pk=get_id(request.GET, 'asset_type_id'))
+        params = SearchParams(poly, asset_type, request.user, _parse_sweep_width(request.GET))
         return to_geojson(Search, [Search.create_polygon_creeping_line_search(params, save=False)])
 
     def post(self, request):
         """Create and save a polygon creeping line search"""
-        poly = get_search_datum(request, request.POST.get('poly_id'), 'polygon')
-        asset_type = get_object_or_404(AssetType, pk=request.POST.get('asset_type_id'))
-        params = SearchParams(poly, asset_type, request.user, request.POST.get('sweep_width'))
+        poly = get_search_datum(request, get_id(request.POST, 'poly_id'), 'polygon')
+        asset_type = get_object_or_404(AssetType, pk=get_id(request.POST, 'asset_type_id'))
+        params = SearchParams(poly, asset_type, request.user, _parse_sweep_width(request.POST))
         return _save_search(request, Search.create_polygon_creeping_line_search, params)
 
 
