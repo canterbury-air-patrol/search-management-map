@@ -3,6 +3,7 @@ Tests for marinesar functionality
 """
 
 from datetime import time
+from unittest.mock import patch
 
 from django.test import TestCase
 from django.utils import timezone
@@ -89,6 +90,13 @@ class MarineVectorCreateTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         wind = MarineTotalDriftVectorWind.objects.get()
         self.assertEqual((wind.start_time, wind.end_time), (time(12), time(13)))
+
+    def test_failed_save_leaves_nothing(self):
+        """The vector isn't kept when one of its parts can't be saved."""
+        with patch.object(MarineTotalDriftVectorCurrent, 'save', side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.smm.client1.post(self._url(), self._payload(self.poi))
+        self.assertEqual(MarineTotalDriftVector.objects.count(), 0)
 
     def test_north_as_360(self):
         """A direction of 360 is stored as 0."""
