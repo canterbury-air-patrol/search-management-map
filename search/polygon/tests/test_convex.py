@@ -279,7 +279,7 @@ class TestConvex(unittest.TestCase):
         """ Test a ring that crosses itself is still split. """
         lrng0 = LinearRing((
             (0, 0), (10, 10), (10, 0), (0, 10), (5, 15), (0, 0)))
-        self.assertTrue(decomp(lrng0))
+        self.assertGreater(len(decomp(lrng0)), 1)
 
     def test_creep_line(self):
         """ Test creeping line generation over convex LinearRing. """
@@ -345,7 +345,15 @@ class TestConvex(unittest.TestCase):
         for i in range(len(points)):
             ring = points[i:] + points[:i]
             lrng0 = LinearRing(ring + ring[:1])
-            self.assertGreater(len(creep_line_concave(lrng0, 0.5)), 2)
+            # The pieces must cover the area exactly
+            self.assertAlmostEqual(sum(Polygon(piece).area for piece in decomp(lrng0)),
+                                   Polygon(lrng0).area)
+
+            # Every pass must be on the path, not just the outline
+            path = creep_line_concave(lrng0, 0.5)
+            for piece in decomp(lrng0):
+                for point in creep_line(piece, 0.5):
+                    self.assertLess(path.distance(Point(point)), 1e-9)
 
     def test_perimeter_subarray(self):
         """ Test perimetere subarray generation. """
