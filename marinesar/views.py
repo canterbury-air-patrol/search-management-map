@@ -5,7 +5,7 @@ These views should only relate to presentation of the UI
 """
 
 from django.core.exceptions import PermissionDenied
-from django.db import connection as dbconn
+from django.db import connection as dbconn, transaction
 from django.contrib.auth.decorators import login_required
 from django.contrib.gis.geos import GEOSGeometry, LineString
 from django.http import HttpResponseNotFound, HttpResponse
@@ -144,11 +144,13 @@ class MarineVectorCreateView(View):
             mission=mission_user.mission, created_by=mission_user.user, created_at=timezone.now(), datum=poi,
         )
         if save:
-            total_drift_vector.save()
-            for current in current_vectors:
-                MarineTotalDriftVectorCurrent(total_drift=total_drift_vector, order=current['order'], start_time=current['from'], end_time=current['to'], direction=current['bearing'], speed=current['speed']).save()
-            for wind in wind_vectors:
-                MarineTotalDriftVectorWind(total_drift=total_drift_vector, order=wind['order'], start_time=wind['from'], end_time=wind['to'], wind_from_direction=wind['wind_direction_from'], wind_speed=wind['speed']).save()
+            # A vector without all of its parts would be misleading
+            with transaction.atomic():
+                total_drift_vector.save()
+                for current in current_vectors:
+                    MarineTotalDriftVectorCurrent(total_drift=total_drift_vector, order=current['order'], start_time=current['from'], end_time=current['to'], direction=current['bearing'], speed=current['speed']).save()
+                for wind in wind_vectors:
+                    MarineTotalDriftVectorWind(total_drift=total_drift_vector, order=wind['order'], start_time=wind['from'], end_time=wind['to'], wind_from_direction=wind['wind_direction_from'], wind_speed=wind['speed']).save()
         return total_drift_vector
 
     def get(self, request, mission_user):
