@@ -35,12 +35,16 @@ class SearchInvalidInputTestCase(TestCase):
         """Create a datum in the test mission."""
         return GeoTimeLabel.objects.create(geo=geometry, geo_type=kind, label=kind, created_by=self.smm.user1, mission=self.mission).pk
 
-    def check(self, url, changes, status):
-        """Previewing and creating with these changes both give this status."""
+    def check(self, url, changes, status, expected=None):
+        """Previewing and creating with these changes both give this status and these properties."""
         data = {name: value for name, value in {**self.routes[url], **changes}.items() if value is not None}
         for method in (self.smm.client1.get, self.smm.client1.post):
             with self.subTest(url=url, method=method.__name__, changes=changes):
-                self.assertEqual(method(url, data).status_code, status)
+                response = method(url, data)
+                self.assertEqual(response.status_code, status)
+                if expected:
+                    properties = response.json()['features'][0]['properties']
+                    self.assertEqual({name: properties[name] for name in expected}, expected)
 
     def test_invalid_values(self):
         """Values that can't be used are rejected on every route."""
@@ -51,7 +55,7 @@ class SearchInvalidInputTestCase(TestCase):
                 {'sweep_width': -1}, {'sweep_width': 3000000000}, {'asset_type_id': 'boat'}, {datum_id: 'here'},
             ):
                 self.check(url, changes, 400)
-        for changes in ({'iterations': None}, {'iterations': 0}, {'iterations': 'two'}, {'iterations': 101}, {'first_bearing': -1}, {'first_bearing': 361}):
+        for changes in ({'iterations': None}, {'iterations': 0}, {'iterations': 'two'}, {'iterations': 101}, {'first_bearing': -1}, {'first_bearing': 361}, {'first_bearing': 'north'}, {'first_bearing': '45.5'}):
             self.check('/search/expandingbox/create/', changes, 400)
         for changes in ({'width': None}, {'width': ''}, {'width': -1}, {'width': 3000000000}):
             self.check('/search/creepingline/create/track/', changes, 400)
@@ -66,10 +70,16 @@ class SearchInvalidInputTestCase(TestCase):
         """The largest accepted values can be generated, and fractions are truncated."""
         for url in self.routes:
             self.check(url, {'sweep_width': 100000}, 200)
-            self.check(url, {'sweep_width': '200.5'}, 200)
+            self.check(url, {'sweep_width': '200.9'}, 200, {'sweep_width': 200})
         self.check('/search/expandingbox/create/', {'sweep_width': 100000, 'iterations': 100}, 200)
         self.check('/search/creepingline/create/track/', {'width': 100000}, 200)
         self.check('/search/creepingline/create/track/', {'width': 0}, 200)
+        self.check('/search/creepingline/create/track/', {'width': '100.9'}, 200, {'width': 100})
+
+    def test_default_bearing(self):
+        """The form sends a blank bearing when the user clears it."""
+        for value in (None, ''):
+            self.check('/search/expandingbox/create/', {'first_bearing': value}, 200, {'first_bearing': 0})
 
     def test_missing_objects(self):
         """Missing or unknown ids are still not found."""

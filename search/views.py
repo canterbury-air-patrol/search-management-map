@@ -42,7 +42,7 @@ from data.view_helpers import to_kml, to_geojson
 from mission.models import MissionAsset, AssetCommand
 from mission.decorators import mission_is_member, mission_is_member_open, mission_asset_get_mission, mission_asset_get, mission_user_get, mission_closed_response
 from mission.helpers import user_can_command_asset
-from smm.input_helpers import InvalidInput, get_float, get_id, get_int, invalid_input_response
+from smm.input_helpers import get_float, get_id, get_int, invalid_input_response
 from timeline.helpers import timeline_record_search_finished
 from tokens.helpers import (
     cross_mission_read,
@@ -86,15 +86,11 @@ MAX_WIDTH = 100000
 MAX_ITERATIONS = 100
 
 
-def _parse_first_bearing(value) -> int:
-    """Return value as int, defaulting to 0 for missing or non-numeric input."""
-    try:
-        bearing = int(value)
-    except (TypeError, ValueError):
+def _parse_first_bearing(data) -> int:
+    """Return the first bearing in whole degrees, defaulting to 0 when missing or blank."""
+    if data.get('first_bearing') in (None, ''):
         return 0
-    if not 0 <= bearing <= 360:
-        raise InvalidInput("first_bearing must be between 0 and 360")
-    return bearing
+    return get_int(data, 'first_bearing', minimum=0, maximum=360)
 
 
 def _parse_sweep_width(data) -> int:
@@ -446,7 +442,7 @@ class ExpandingBoxSearchCreateView(View):
         poi = get_search_datum(request, get_id(request.GET, 'poi_id'), 'poi')
         asset_type = get_object_or_404(AssetType, pk=get_id(request.GET, 'asset_type_id'))
         sweep_width = _parse_sweep_width(request.GET)
-        first_bearing = _parse_first_bearing(request.GET.get('first_bearing'))
+        first_bearing = _parse_first_bearing(request.GET)
         params = ExpandingBoxSearchParams(poi, asset_type, request.user, sweep_width, get_int(request.GET, 'iterations', minimum=1, maximum=MAX_ITERATIONS), first_bearing)
         return to_geojson(Search, [Search.create_expanding_box_search(params, save=False)])
 
@@ -455,7 +451,7 @@ class ExpandingBoxSearchCreateView(View):
         poi = get_search_datum(request, get_id(request.POST, 'poi_id'), 'poi')
         asset_type = get_object_or_404(AssetType, pk=get_id(request.POST, 'asset_type_id'))
         sweep_width = _parse_sweep_width(request.POST)
-        first_bearing = _parse_first_bearing(request.POST.get('first_bearing'))
+        first_bearing = _parse_first_bearing(request.POST)
         params = ExpandingBoxSearchParams(poi, asset_type, request.user, sweep_width, get_int(request.POST, 'iterations', minimum=1, maximum=MAX_ITERATIONS), first_bearing)
         return _save_search(request, Search.create_expanding_box_search, params)
 
