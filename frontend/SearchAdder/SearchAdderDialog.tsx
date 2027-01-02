@@ -40,15 +40,15 @@ function getUrl(searchType: SearchType, objectType: Props['objectType']): string
   }
 }
 
-function retrySignature(url: string, data: Record<string, string | number>, searchType: SearchType) {
+function retrySignature(url: string, data: Record<string, string | number>) {
   // Match the parsed values used by search/views.py without changing the submitted fields.
   return JSON.stringify([url, data], (field, value) => {
     if (typeof value !== 'string') return value
-    if (field === 'sweep_width' && searchType === 'expanding-box' && value !== '') {
+    if ((field === 'sweep_width' || field === 'width') && value !== '') {
       return String(Math.trunc(Number(value)))
     }
     if (/^[+-]?\d+$/.test(value)) return BigInt(value).toString()
-    return field === 'first_bearing' ? '0' : value
+    return field === 'first_bearing' && value === '' ? '0' : value
   })
 }
 
@@ -104,7 +104,7 @@ export function SearchAdderDialog({ map, objectType, objectID, onClose }: Props)
     const url = getUrl(searchType, objectType)
     const data = getData()
     // Keep failed attempts distinct even if the user edits the form and then reverts it.
-    const signature = retrySignature(url, data, searchType)
+    const signature = retrySignature(url, data)
     let key = retryKeysRef.current.get(signature)
     if (!key) {
       // getRandomValues also works on maps served over local HTTP.

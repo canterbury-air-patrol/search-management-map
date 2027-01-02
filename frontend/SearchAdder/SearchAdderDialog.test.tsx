@@ -13,11 +13,11 @@ afterEach(() => {
   fetchMock.mockReset()
 })
 
-async function openDialog() {
+async function openDialog(objectType: 'point' | 'line' = 'point') {
   vi.stubGlobal('fetch', fetchMock)
   fetchMock.mockResolvedValueOnce(Response.json({ asset_types: [{ id: 7, name: 'Boat' }] }))
   const onClose = vi.fn()
-  const dialog = render(<SearchAdderDialog map={{} as L.Map} objectType="point" objectID={42} onClose={onClose} />)
+  const dialog = render(<SearchAdderDialog map={{} as L.Map} objectType={objectType} objectID={42} onClose={onClose} />)
   await screen.findByRole('option', { name: 'Boat' })
   fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '200' } })
   return { ...dialog, onClose }
@@ -100,6 +100,26 @@ describe('SearchAdderDialog', () => {
     create()
     await screen.findByRole('alert')
     expect(postKeys()[1]).toBe(postKeys()[0])
+  })
+
+  it('reuses a key when widths truncate to the same whole meters', async () => {
+    await openDialog('line')
+    fireEvent.change(screen.getByRole('option', { name: 'Track Line' }).closest('select')!, { target: { value: 'creeping-line' } })
+    const [sweepWidth, width] = screen.getAllByRole('spinbutton')
+    fetchMock.mockRejectedValue(new Error('Timeout'))
+    for (const [sweepValue, widthValue] of [
+      ['200.5', '100'],
+      ['200.9', '100.9'],
+      ['200.9', '101']
+    ]) {
+      fireEvent.change(sweepWidth!, { target: { value: sweepValue } })
+      fireEvent.change(width!, { target: { value: widthValue } })
+      create()
+      await screen.findByRole('alert')
+    }
+    const [original, equivalent, changed] = postKeys()
+    expect(equivalent).toBe(original)
+    expect(changed).not.toBe(original)
   })
 
   it('matches expanding box width truncation and the default bearing', async () => {
