@@ -171,6 +171,14 @@ class ViewHelpersTestCase(TestCase):
                 self.assertEqual(func(request, mission=self.mission).status_code, 400)
         self.assertEqual(GeoTimeLabel.objects.count(), 0)
 
+    def test_invalid_input_message(self):
+        """The response says which value is wrong, without repeating it."""
+        request = self.factory.post('/', data={'label': 'x', 'lat': '<b>north</b>', 'lon': '174.0'})
+        request.user = self.smm.user1
+        response = point_label_make(request, mission=self.mission)
+        self.assertEqual(response.content.decode('utf-8'), 'lat must be a number')
+        self.assertEqual(response['Content-Type'], 'text/plain')
+
     def test_point_across_antimeridian(self):
         """The map can produce longitudes past 180 when scrolled."""
         request = self.factory.post('/', data={'label': 'x', 'lat': '-41.0', 'lon': '181.0'})
