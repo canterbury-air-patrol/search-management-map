@@ -116,6 +116,13 @@ class TestConvex(unittest.TestCase):
         self.assertEqual(lrng_concave_points(lrng0), list())
         self.assertEqual(lrng_concave_points(lrng1), [(2, 1)])
 
+        # Curved around a bay, so most points are reflex
+        points = [(0, 0), (500, 900), (1000, 0), (800, 250),
+                  (600, 350), (400, 350), (200, 250), (0, 0)]
+        for ring in (points, points[::-1]):
+            self.assertCountEqual(lrng_concave_points(LinearRing(ring)),
+                                  points[3:7])
+
     def test_convex_points(self):
         " Test convex points are returned from linear ring."
 
@@ -224,6 +231,16 @@ class TestConvex(unittest.TestCase):
         # Should produce two linear rings
         result1 = decomp(lrng1)
         self.assertEqual(len(result1), 2)
+
+        # Area which needs a cut between two concave points
+        lrng2 = LinearRing((
+            (734, 907), (45, 175), (171, 466), (2, 705),
+            (100, 729), (754, 914), (734, 907)))
+        result2 = decomp(lrng2)
+        self.assertAlmostEqual(sum(Polygon(piece).area for piece in result2),
+                               Polygon(lrng2).area)
+        for piece in result2:
+            self.assertEqual(lrng_concave_points(piece), [])
 
     def test_decomp_example1(self):
         """ Real Example 1 :: Pair of Pants """

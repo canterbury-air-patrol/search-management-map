@@ -38,23 +38,20 @@ def lrng_concave_points(lrng):
     """ Takes a linear ring and
     returns all concave/reflex points in the ring """
     lcross = lrng_cross(lrng)
-    cws = sum(1 for i in lcross if i < 0)
-    acw = sum(1 for i in lcross if i > 0)
-    # zeros = sum(1 for i in lcross if i == 0)
+    area = signed_area(lrng)
 
-    # The number of concave points will always be
-    # smaller or equal than the number of convex points
-
-    # Case 1: Concave points are acw, or both
-    if cws >= acw:
-        return [lrng[i]
-                for i, cp in enumerate(lcross)
-                if cp > 0]
-
-    # Alternative: Concave points are cws (clockwise)
+    # A corner is concave when it turns against the direction of the ring
     return [lrng[i]
             for i, cp in enumerate(lcross)
-            if cp < 0]
+            if cp * area < 0]
+
+
+def signed_area(lrng):
+    """ Returns twice the area of lrng, negative if it is clockwise.
+    Measured from the first point, to keep precision far from the origin. """
+    x_0, y_0 = lrng[0]
+    return sum((x_1 - x_0) * (y_2 - y_0) - (x_2 - x_0) * (y_1 - y_0)
+               for (x_1, y_1), (x_2, y_2) in zip(lrng[:-1], lrng[1:]))
 
 
 def lrng_cross(lrng):
@@ -84,12 +81,12 @@ def decomp(lrng):
     min_convex = None
     ndiags = 0
     concave_points = lrng_concave_points(lrng)
-    convex_points = lrng_convex_points(lrng)
 
+    # Some areas can only be split between two concave points
     diagonals = [(pt0, pt1)
                  for pt1 in concave_points
-                 for pt0 in convex_points
-                 if cansee(pt0, pt1, lrng)]
+                 for pt0 in lrng[:-1]
+                 if pt0 != pt1 and cansee(pt0, pt1, lrng)]
     # Only cut through the area itself. A ring that crosses itself may have
     # no such cut, so fall back to any visible pair.
     inside = [(pt0, pt1)
