@@ -32,7 +32,7 @@ def convert_time(time_value):
     """
     if ':' in time_value:
         return time_value
-    return f'{time_value[:2]}:{time_value[2:4]}'
+    return f'{time_value[:2]}:{time_value[2:]}'
 
 
 def get_time(data, name):
@@ -54,9 +54,18 @@ def get_distance(data, name):
     """
     Get a required distance in nautical miles, converted to meters
 
-    PostGIS can't project further than half way around the world.
+    This is negative when a vector ends before it starts, which would show the
+    drift going the wrong way. PostGIS can't project further than half way
+    around the world.
     """
-    return get_float(data, name, minimum=-10800, maximum=10800) * 1852
+    return get_float(data, name, minimum=0, maximum=10800) * 1852
+
+
+def get_direction(data, name):
+    """
+    Get a required direction in whole degrees, north can be entered as 0 or 360
+    """
+    return get_int(data, name, minimum=0, maximum=360) % 360
 
 
 @method_decorator(login_required, name="dispatch")
@@ -93,7 +102,7 @@ class MarineVectorCreateView(View):
         for i in range(curr_count):
             time_from = get_time(user_data, f'curr_{i}_from')
             time_to = get_time(user_data, f'curr_{i}_to')
-            bearing = get_int(user_data, f'curr_{i}_direction', minimum=0, maximum=360)
+            bearing = get_direction(user_data, f'curr_{i}_direction')
             distance = get_distance(user_data, f'curr_{i}_distance')
             speed = get_float(user_data, f'curr_{i}_speed', minimum=0)
             vector = {'order': i + 1, 'from': time_from, 'to': time_to, 'bearing': bearing, 'speed': speed, 'distance': distance}
@@ -103,9 +112,9 @@ class MarineVectorCreateView(View):
         for i in range(wind_count):
             time_from = get_time(user_data, f'wind_{i}_from')
             time_to = get_time(user_data, f'wind_{i}_to')
-            wind_from = get_int(user_data, f'wind_{i}_from_direction', minimum=0, maximum=360)
+            wind_from = get_direction(user_data, f'wind_{i}_from_direction')
             wind_speed = get_float(user_data, f'wind_{i}_speed', minimum=0)
-            bearing = get_int(user_data, f'wind_{i}_direction', minimum=0, maximum=360)
+            bearing = get_direction(user_data, f'wind_{i}_direction')
             distance = get_distance(user_data, f'wind_{i}_distance')
             vector = {'order': i + 1, 'from': time_from, 'to': time_to, 'wind_direction_from': wind_from, 'speed': wind_speed, 'bearing': bearing, 'distance': distance}
             wind_vectors.append(vector)
