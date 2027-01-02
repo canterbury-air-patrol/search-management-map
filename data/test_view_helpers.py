@@ -146,6 +146,37 @@ class ViewHelpersTestCase(TestCase):
         resp_l2 = user_line_make(reql2, mission=self.mission, replaces=Dummy())
         self.assertEqual(resp_l2.status_code, 400)
 
+    def test_invalid_geometry_input(self):
+        """Missing or malformed values are rejected without saving anything."""
+        point = {'label': 'x', 'lat': '-41.0', 'lon': '174.0'}
+        line = {
+            'label': 'x', 'points': '2',
+            'point0_lat': '-41.0', 'point0_lng': '174.0',
+            'point1_lat': '-41.1', 'point1_lng': '174.1',
+        }
+        polygon = dict(line, points='3', point2_lat='-41.2', point2_lng='174.0')
+        cases = [(point_label_make, point, changes) for changes in (
+            {'label': None}, {'lat': None}, {'lat': ''}, {'lat': 'north'}, {'lat': 'nan'}, {'lat': '91'}, {'lon': 'inf'},
+        )]
+        for func, valid, too_few in ((user_line_make, line, '1'), (user_polygon_make, polygon, '2')):
+            cases.extend((func, valid, changes) for changes in (
+                {'label': None}, {'points': None}, {'points': 'many'}, {'points': '-1'}, {'points': too_few},
+                {'points': '1000000000'}, {'point1_lat': None}, {'point1_lng': 'east'},
+            ))
+        for func, valid, changes in cases:
+            with self.subTest(func=func.__name__, changes=changes):
+                data = {name: value for name, value in {**valid, **changes}.items() if value is not None}
+                request = self.factory.post('/', data=data)
+                request.user = self.smm.user1
+                self.assertEqual(func(request, mission=self.mission).status_code, 400)
+        self.assertEqual(GeoTimeLabel.objects.count(), 0)
+
+    def test_point_across_antimeridian(self):
+        """The map can produce longitudes past 180 when scrolled."""
+        request = self.factory.post('/', data={'label': 'x', 'lat': '-41.0', 'lon': '181.0'})
+        request.user = self.smm.user1
+        self.assertEqual(point_label_make(request, mission=self.mission).status_code, 200)
+
     def test_geotimelabel_replace_success(self):
         """geotimelabel_replace calls the provided function when the object is live."""
         ptl = GeoTimeLabel.objects.create(geo=Point(174.2, -41.2), label='ok', created_by=self.smm.user1, mission=self.mission, geo_type='poi')

@@ -7,8 +7,10 @@ views work.
 
 from django.http import HttpResponse, HttpResponseNotFound, HttpResponseBadRequest
 from django.core.serializers import serialize
-from django.contrib.gis.geos import Point, Polygon, LineString, GEOSGeometry
+from django.contrib.gis.geos import Polygon, LineString, GEOSGeometry
 from django.utils.html import escape
+
+from smm.input_helpers import get_int, get_point, get_required, invalid_input_response
 
 from .models import GeoTimeLabel
 
@@ -43,6 +45,14 @@ def to_kml(objecttype, objects):
     return HttpResponse(kml_data, 'application/vnd.google-earth.kml+xml')
 
 
+def _get_points(data, minimum):
+    """
+    Get the numbered positions that make up a line or polygon
+    """
+    count = get_int(data, 'points', minimum=minimum)
+    return [get_point(data, f'point{i}_lat', f'point{i}_lng') for i in range(count)]
+
+
 # pylint: disable=R0913
 def geotimelabel_replace(request, name, replaces, mission, func):
     """
@@ -57,18 +67,13 @@ def geotimelabel_replace(request, name, replaces, mission, func):
     return func(request, mission=mission, replaces=replaces)
 
 
+@invalid_input_response
 def point_label_make(request, mission=None, replaces=None):
     """
     Create or replace a POI based on user supplied data.
     """
-    poi_lat = request.POST.get('lat')
-    poi_lon = request.POST.get('lon')
-    poi_label = request.POST.get('label')
-
-    if poi_lat is None or poi_lon is None or poi_label is None:
-        return HttpResponseBadRequest()
-
-    point = Point(float(poi_lon), float(poi_lat))
+    point = get_point(request.POST, 'lat', 'lon')
+    poi_label = get_required(request.POST, 'label')
 
     ptl = GeoTimeLabel(geo=point, label=poi_label, created_by=request.user, mission=mission, geo_type='poi')
     ptl.save()
@@ -80,18 +85,13 @@ def point_label_make(request, mission=None, replaces=None):
     return to_geojson(GeoTimeLabel, [ptl])
 
 
+@invalid_input_response
 def user_polygon_make(request, mission=None, replaces=None):
     """
     Create a polygon based on user supplied data.
     """
-    points = []
-    label = request.POST['label']
-    points_count = int(request.POST['points'])
-    for i in range(points_count):
-        lat = request.POST[f'point{i}_lat']
-        lng = request.POST[f'point{i}_lng']
-        point = Point(float(lng), float(lat))
-        points.append(point)
+    label = get_required(request.POST, 'label')
+    points = _get_points(request.POST, minimum=3)
     points.append(points[0])
     ptl = GeoTimeLabel(geo=Polygon(points), label=label, created_by=request.user, mission=mission, geo_type='polygon')
     ptl.save()
@@ -101,18 +101,13 @@ def user_polygon_make(request, mission=None, replaces=None):
     return to_geojson(GeoTimeLabel, [ptl])
 
 
+@invalid_input_response
 def user_line_make(request, mission=None, replaces=None):
     """
     Create a line (string) based on user supplied data.
     """
-    points = []
-    label = request.POST['label']
-    points_count = int(request.POST['points'])
-    for i in range(points_count):
-        lat = request.POST[f'point{i}_lat']
-        lng = request.POST[f'point{i}_lng']
-        point = Point(float(lng), float(lat))
-        points.append(point)
+    label = get_required(request.POST, 'label')
+    points = _get_points(request.POST, minimum=2)
     lstl = GeoTimeLabel(geo=LineString(points), label=label, created_by=request.user, mission=mission, geo_type='line')
     lstl.save()
     if replaces is not None and not replaces.replace(lstl):
