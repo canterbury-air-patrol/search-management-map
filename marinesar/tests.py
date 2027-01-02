@@ -12,7 +12,7 @@ from data.models import GeoTimeLabel
 from mission.models import Mission, MissionUser
 from smm.tests import SMMTestUsers
 
-from .models import MarineTotalDriftVector, MarineTotalDriftVectorWind
+from .models import MarineTotalDriftVector, MarineTotalDriftVectorCurrent, MarineTotalDriftVectorWind
 
 
 class MarineVectorCreateTestCase(TestCase):
@@ -75,7 +75,8 @@ class MarineVectorCreateTestCase(TestCase):
         cases += [
             {'from_lat': 91}, {'leeway_multiplier': 'nan'}, {'leeway_modifier': -1}, {'curr_total': -1}, {'curr_total': 2},
             {'curr_total': 0, 'wind_total': 0}, {'curr_0_from': '25:00'}, {'wind_0_to': '1299'}, {'curr_0_direction': 361},
-            {'curr_0_distance': 20000}, {'wind_0_speed': -1},
+            {'curr_0_distance': 20000}, {'curr_0_distance': -1}, {'wind_0_distance': -1}, {'wind_0_speed': -1},
+            {'curr_0_from': '12345'}, {'curr_0_from': '120000'}, {'curr_0_from': '930'},
         ]
         for changes in cases:
             data = {name: value for name, value in {**valid, **changes}.items() if value is not None}
@@ -88,6 +89,17 @@ class MarineVectorCreateTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         wind = MarineTotalDriftVectorWind.objects.get()
         self.assertEqual((wind.start_time, wind.end_time), (time(12), time(13)))
+
+    def test_north_as_360(self):
+        """A direction of 360 is stored as 0."""
+        data = {
+            **self._payload(self.poi), 'curr_0_direction': 360,
+            'wind_total': 1, 'wind_0_from': '12:00:00', 'wind_0_to': '13:00:00', 'wind_0_from_direction': 360,
+            'wind_0_direction': 180, 'wind_0_distance': 1.0, 'wind_0_speed': 1.0,
+        }
+        self.assertEqual(self.smm.client1.post(self._url(), data).status_code, 200)
+        self.assertEqual(MarineTotalDriftVectorCurrent.objects.get().direction, 0)
+        self.assertEqual(MarineTotalDriftVectorWind.objects.get().wind_from_direction, 0)
 
 
 class MarineVectorClosedMissionTestCase(TestCase):
