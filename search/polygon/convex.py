@@ -6,6 +6,7 @@ Functions for convex polygons
 - Generate a creeping line search over a convex polygon (creep_line)
 """
 import math
+from itertools import combinations
 from django.contrib.gis.geos import Point, LineString, LinearRing
 import numpy as np
 from haversine import haversine, Unit
@@ -77,43 +78,66 @@ def lrng_cross(lrng):
 
 
 def decomp(lrng):
-    """Decompose an arbitrary linear ring into a set of convex linear rings."""
-    min_convex = None
-    ndiags = 0
-    concave_points = lrng_concave_points(lrng)
+    """Decompose an arbitrary linear ring into the fewest convex linear rings
+    that can be made by joining its corners."""
+    points = lrng[:-1]
+    inside = {(i, j)
+              for i, j in combinations(range(len(points)), 2)
+              if cansee(points[i], points[j], lrng)
+              and midpoint_inside(points[i], points[j], lrng)}
+    known = {}
 
-    # Some areas can only be split between two concave points
-    diagonals = [(pt0, pt1)
-                 for pt1 in concave_points
-                 for pt0 in lrng[:-1]
-                 if pt0 != pt1 and cansee(pt0, pt1, lrng)]
-    # Only cut through the area itself. A ring that crosses itself may have
-    # no such cut, so fall back to any visible pair.
-    inside = [(pt0, pt1)
-              for pt0, pt1 in diagonals
-              if midpoint_inside(pt0, pt1, lrng)]
+    def ring_of(piece):
+        """ Returns the closed list of points for a piece """
+        return [points[i] for i in piece + piece[:1]]
 
-    for pt0, pt1 in inside or diagonals:
-        # pylint: disable=W1114
-        left = sublrng(pt0, pt1, lrng)
-        right = sublrng(pt1, pt0, lrng)
-        tmp = decomp(left) + decomp(right)
-        if (len(tmp) < ndiags or ndiags == 0):
-            min_convex = tmp
-            ndiags = len(tmp)
+    def visible(piece):
+        """ Returns every pair of corners that can see each other in piece """
+        ring = LinearRing(ring_of(piece))
+        return {(i, j)
+                for i, j in combinations(sorted(piece), 2)
+                if cansee(points[i], points[j], ring)}
 
-    if concave_points:
-        return min_convex
-    return [lrng]
+    def split_at(piece, start, usable):
+        """ Returns the fewest convex pieces from cutting piece at the corner
+        at position start, or None if no usable cut from it works """
+        turned = piece[start:] + piece[:start]
+        options = [(split(turned[:k + 1]), split(turned[k:] + turned[:1]))
+                   for k in range(2, len(turned) - 1)
+                   if tuple(sorted((turned[0], turned[k]))) in usable]
+        return min((left + right for left, right in options if left and right),
+                   key=len, default=None)
 
+    def split_any(piece, starts, usable):
+        """ Every concave point needs a cut, so use the first that works """
+        for start in starts:
+            pieces = split_at(piece, start, usable)
+            if pieces:
+                return pieces
+        return None
 
-def lrng_convex_points(lrng):
-    " Takes a linear ring and returns all convex points"
-    concave_points = lrng_concave_points(lrng)
-    # Ignore last element (duplicate)
-    return [pt
-            for pt in lrng[:-1]
-            if pt not in concave_points]
+    def split(piece):
+        """ Returns the fewest convex pieces (tuples of indexes into points)
+        which make up piece, or None if it can't be split """
+        # The same piece is reached by making the same cuts in another order
+        key = frozenset(piece)
+        if key not in known:
+            concave_points = lrng_concave_points(ring_of(piece))
+            if concave_points:
+                # Only cut through the area itself. A ring that crosses itself
+                # may have no such cut, so fall back to any visible pair.
+                starts = [start for start, idx in enumerate(piece)
+                          if points[idx] in concave_points]
+                known[key] = (split_any(piece, starts, inside)
+                              or split_any(piece, starts, visible(piece)))
+            else:
+                known[key] = [piece]
+        return known[key]
+
+    pieces = split(tuple(range(len(points))))
+    if pieces is None:
+        raise ValueError("Area can't be split into convex pieces")
+    return [LinearRing(ring_of(piece)) for piece in pieces]
 
 
 def cansee(pt0, pt1, lrng):
@@ -152,22 +176,6 @@ def midpoint_inside(pt0, pt1, lrng):
             if mid_x < x_0 + (x_1 - x_0) * (mid_y - y_0) / (y_1 - y_0):
                 inside = not inside
     return inside
-
-
-def sublrng(pt0, pt1, lrng):
-    """ Returns a LinearRing subset of lrng.
-    pt0 = starting point,
-    pt1 = ending point,
-    lrng = original linear ring"""
-
-    idx0 = lrng.index(pt0)
-    idx1 = lrng.index(pt1)
-
-    if idx1 > idx0:
-        return LinearRing(
-            lrng[idx0:idx1+1] + [pt0])
-
-    return LinearRing(lrng[idx0:-1] + lrng[:idx1+1] + [pt0])
 
 
 def creep_line(lrng, width):

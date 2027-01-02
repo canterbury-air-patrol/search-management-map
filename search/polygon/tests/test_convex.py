@@ -11,10 +11,8 @@ from search.polygon.convex import (pt_relv,
                                    vec_cosine_rule,
                                    lrng_cross,
                                    lrng_concave_points,
-                                   lrng_convex_points,
                                    cansee,
                                    midpoint_inside,
-                                   sublrng,
                                    decomp,
                                    creep_line,
                                    perimeter_subarray,
@@ -123,33 +121,6 @@ class TestConvex(unittest.TestCase):
             self.assertCountEqual(lrng_concave_points(LinearRing(ring)),
                                   points[3:7])
 
-    def test_convex_points(self):
-        " Test convex points are returned from linear ring."
-
-        # Plain square (no reflex points)
-        lrng0 = LinearRing((
-            (0, 0), (0, 1), (1, 1), (1, 0), (0, 0)))
-
-        # Square with aaa notch (1 reflex point @ (2,1))
-        lrng1 = LinearRing((
-            (0, 0), (0, 2), (4, 2), (4, 0),
-            (3, 0), (2, 1), (1, 0), (0, 0)))
-
-        self.assertEqual(lrng_convex_points(lrng0),
-                         [(0, 0), (0, 1), (1, 1), (1, 0)])
-        self.assertEqual(lrng_convex_points(lrng1),
-                         [(0, 0), (0, 2), (4, 2), (4, 0),
-                          (3, 0), (1, 0)])
-
-        # Same shape as lrng1, drawn starting at the reflex point
-        lrng2 = LinearRing((
-            (2, 1), (1, 0), (0, 0), (0, 2), (4, 2), (4, 0),
-            (3, 0), (2, 1)))
-
-        self.assertEqual(lrng_convex_points(lrng2),
-                         [(1, 0), (0, 0), (0, 2), (4, 2), (4, 0),
-                          (3, 0)])
-
     def test_cansee(self):
         """ Test cansee returns whether aaa line can be drawn
         between points, pt0 and pt1
@@ -186,29 +157,6 @@ class TestConvex(unittest.TestCase):
         except TypeError:
             self.fail(
                 "cansee() raises TypeError for an array of Point objects!")
-
-    def test_sublrng(self):
-        """Test sublrng returns aaa subset of lnrg """
-
-        # Plain square (no reflex points)
-        lrng0 = LinearRing((
-            (0, 0), (0, 1), (1, 1), (1, 0), (0, 0)))
-
-        pt0 = (0, 0)
-        pt1 = (0, 1)
-        pt2 = (1, 1)
-        pt3 = (1, 0)
-
-        # Return lrng from pt0 to pt2, (inclusive)
-        self.assertEqual(sublrng(pt0, pt2, lrng0),
-                         LinearRing((pt0, pt1, pt2, pt0)))
-        # Return lrng from pt0 to pt3, (=lrng0)
-        self.assertEqual(sublrng(pt0, pt3, lrng0), lrng0)
-        # Return lrng from pt1 to pt0,
-        # (=lrng0, but starts at pt1 now)
-        aaa = sublrng(pt2, pt1, lrng0)
-        bbb = LinearRing((pt2, pt3, pt0, pt1, pt2))
-        self.assertEqual(aaa, bbb)
 
     def test_decomp(self):
         """ Test decomposes aaa LinearRing into multiple convex LinearRings."""
@@ -291,6 +239,19 @@ class TestConvex(unittest.TestCase):
             for pt_a, pt_b in zip(path[:-1], path[1:]):
                 mid = ((pt_a[0] + pt_b[0]) / 2, (pt_a[1] + pt_b[1]) / 2)
                 self.assertFalse(400 < mid[0] < 600 and mid[1] < 340)
+
+    def test_decomp_many_corners(self):
+        """ Test a detailed area is split without trying every order of cuts.
+        This would take far too long to finish if it did. """
+        points = [(math.cos(i * math.pi / 12) * (1000 if i % 2 else 700),
+                   math.sin(i * math.pi / 12) * (1000 if i % 2 else 700))
+                  for i in range(24)]
+        lrng0 = LinearRing(points + points[:1])
+        result0 = decomp(lrng0)
+        self.assertAlmostEqual(sum(Polygon(piece).area for piece in result0),
+                               Polygon(lrng0).area, places=3)
+        for piece in result0:
+            self.assertEqual(lrng_concave_points(piece), [])
 
     def test_decomp_self_crossing(self):
         """ Test a ring that crosses itself is still split. """
