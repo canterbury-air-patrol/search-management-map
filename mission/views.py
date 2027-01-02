@@ -871,7 +871,7 @@ class MissionExternalReferenceView(View):
         """
         Update an external reference in the mission
         """
-        extref = MissionExternalReference.objects.get(mission=mission_user.mission, pk=ext_ref_id, deleted_at__isnull=True, replaced_at__isnull=True)
+        extref = get_object_or_404(MissionExternalReference, mission=mission_user.mission, pk=ext_ref_id, deleted_at__isnull=True, replaced_at__isnull=True)
         name = request.POST.get('name')
         code = request.POST.get('code')
         url = request.POST.get('url')
@@ -891,7 +891,7 @@ class MissionExternalReferenceView(View):
         """
         Delete an external reference from the mission
         """
-        extref = MissionExternalReference.objects.get(mission=mission_user.mission, pk=ext_ref_id, deleted_at__isnull=True, replaced_at__isnull=True)
+        extref = get_object_or_404(MissionExternalReference, mission=mission_user.mission, pk=ext_ref_id, deleted_at__isnull=True, replaced_at__isnull=True)
         extref.deleted_at = timezone.now()
         extref.deleted_by = request.user
         extref.save()
